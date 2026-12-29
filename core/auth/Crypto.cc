@@ -23,7 +23,7 @@ std::string toHex(const unsigned char* data, std::size_t len) {
 
 std::string sha256Hex(const std::string& input) {
     unsigned char digest[EVP_MAX_MD_SIZE];
-    unsigned int len = 0;
+    size_t len = 0;
     if (EVP_Q_digest(nullptr, "SHA256", nullptr, input.data(), input.size(),
                      digest, &len) != 1) {
         throw std::runtime_error("SHA256 digest failed");

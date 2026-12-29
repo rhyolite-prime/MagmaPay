@@ -14,7 +14,7 @@ std::string MockGatewayAdapter::refFor(const std::string& idempotency_key) const
 
 drogon::Task<InflowResult> MockGatewayAdapter::initiateInflow(
     const InflowRequest& req) {
-    if (req.idempotency_key.find("fail-init") != std::string::npos) {
+    if (cfg_.account_id == "fail_transient") {
         throw GatewayError("provider_unavailable",
                            "mock: simulated transient inflow failure", true);
     }

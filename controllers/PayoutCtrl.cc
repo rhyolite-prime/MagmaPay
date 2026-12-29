@@ -168,10 +168,14 @@ drogon::Task<drogon::HttpResponsePtr> PayoutCtrl::list(
             throw ApiError::unauthorized("unauthorized",
                                          "Authentication required");
         }
+        const std::string merchantId = req->getParameter("merchant_id");
+        const std::string status = req->getParameter("status");
+        const std::string payoutBatchId = req->getParameter("payout_batch_id");
+        const std::string cursorTs = req->getParameter("cursor_ts");
+        const std::string cursorId = req->getParameter("cursor_id");
         co_return api::successResponse(co_await payments::listPayouts(
-            ctx, req->getParameter("merchant_id"), req->getParameter("status"),
-            req->getParameter("payout_batch_id"), limitParam(req),
-            req->getParameter("cursor_ts"), req->getParameter("cursor_id")));
+            ctx, merchantId, status, payoutBatchId, limitParam(req), cursorTs,
+            cursorId));
     } catch (const ApiError& e) {
         co_return api::errorResponse(e);
     } catch (const std::exception& e) {

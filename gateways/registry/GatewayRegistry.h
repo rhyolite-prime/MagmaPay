@@ -39,9 +39,12 @@ public:
     // Parse one config object (DB row shape or plain JSON) into GatewayConfig.
     static GatewayConfig configFromJson(const Json::Value& obj);
 
-    // Load all rows from the `gateway` table. No-op (logged) when no DB
-    // client is configured yet. Unknown types are skipped with a warning.
-    drogon::Task<void> loadFromDatabase();
+    // Load all rows from the `gateway` table, atomically replacing the
+    // adapter set. Returns false (logged) when no DB client is configured
+    // yet or the read failed — callers retry at startup and reload hourly
+    // so enabling/disabling a gateway in the DB needs no restart. Unknown
+    // types are skipped with a warning.
+    drogon::Task<bool> loadFromDatabase();
 
     // Load from a JSON array string of config objects (dev/test overrides).
     void loadFromConfig(const std::string& json_config);

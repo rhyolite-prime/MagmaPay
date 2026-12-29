@@ -15,10 +15,10 @@ drogon::Task<http::ProviderResponse> FlutterwaveAdapter::call(
     requireSecret(secret_key_, "Flutterwave secret key " +
                                    std::string("(credential_ref=") +
                                    cfg_.credential_ref + ")");
-    co_return co_await http::callJson(
-        cfg_, method, path, body,
-        {{"Authorization", "Bearer " + secret_key_},
-         {"Accept", "application/json"}});
+    const std::vector<std::pair<std::string, std::string>> headers{
+        {"Authorization", "Bearer " + secret_key_},
+        {"Accept", "application/json"}};
+    co_return co_await http::callJson(cfg_, method, path, body, headers);
 }
 
 CanonicalStatus FlutterwaveAdapter::mapStatus(const std::string& s) {

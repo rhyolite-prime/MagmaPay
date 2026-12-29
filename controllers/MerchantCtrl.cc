@@ -94,9 +94,10 @@ drogon::Task<drogon::HttpResponsePtr> MerchantCtrl::list(drogon::HttpRequestPtr 
                 req, {"super_admin", "operator", "finance_admin"})) {
             co_return *err;
         }
-        co_return api::successResponse(co_await merchants::listMerchants(
-            limitParam(req), req->getParameter("cursor_ts"),
-            req->getParameter("cursor_id")));
+        const std::string cursorTs = req->getParameter("cursor_ts");
+        const std::string cursorId = req->getParameter("cursor_id");
+        co_return api::successResponse(
+            co_await merchants::listMerchants(limitParam(req), cursorTs, cursorId));
     } catch (const ApiError& e) {
         co_return api::errorResponse(e);
     } catch (const std::exception& e) {
@@ -113,8 +114,10 @@ drogon::Task<drogon::HttpResponsePtr> MerchantCtrl::updateStatus(
             co_return *err;
         }
         const auto body = jsonBody(req);
-        co_return api::successResponse(co_await merchants::setMerchantStatus(
-            merchantId, strField(body, "status"), strField(body, "kycStatus")));
+        const std::string status = strField(body, "status");
+        const std::string kycStatus = strField(body, "kycStatus");
+        co_return api::successResponse(
+            co_await merchants::setMerchantStatus(merchantId, status, kycStatus));
     } catch (const ApiError& e) {
         co_return api::errorResponse(e);
     } catch (const std::exception& e) {
@@ -173,8 +176,9 @@ drogon::Task<drogon::HttpResponsePtr> MerchantCtrl::upsertLimit(
             throw ApiError::badRequest("invalid_limit",
                                        "Limits must be integer minor units");
         }
+        const std::string railId = strField(body, "railId");
         co_return api::successResponse(co_await merchants::upsertMerchantLimit(
-            merchantId, strField(body, "railId"), kind, hasDaily,
+            merchantId, railId, kind, hasDaily,
             hasDaily ? body["dailyLimitMinor"].asInt64() : 0, hasPerTxn,
             hasPerTxn ? body["perTxnMaxMinor"].asInt64() : 0));
     } catch (const ApiError& e) {

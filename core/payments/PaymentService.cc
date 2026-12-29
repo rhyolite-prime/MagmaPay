@@ -225,8 +225,8 @@ int64_t nowEpochSeconds() {
         .count();
 }
 
-bool isUniqueViolation(const std::exception& e) {
-    const std::string msg = e.what();
+bool isUniqueViolation(const drogon::orm::DrogonDbException& e) {
+    const std::string msg = e.base().what();
     return msg.find("duplicate key") != std::string::npos ||
            msg.find("unique") != std::string::npos;
 }
@@ -292,8 +292,8 @@ struct WalletRow {
     int64_t pending = 0;
 };
 
-template <typename DbLike>
-drogon::Task<WalletRow> loadWalletForUpdate(DbLike& db, const std::string& merchantId,
+drogon::Task<WalletRow> loadWalletForUpdate(const drogon::orm::DbClientPtr& db,
+                                            const std::string& merchantId,
                                             const std::string& currency) {
     auto rows = co_await db->execSqlCoro(
         "SELECT id::text AS id, available_minor, pending_minor FROM wallet"
@@ -310,8 +310,8 @@ drogon::Task<WalletRow> loadWalletForUpdate(DbLike& db, const std::string& merch
 
 // Most-specific enabled policy wins: merchant+rail > merchant > default+rail
 // > default (see SQL ordering). Falls back to a 2-hour interval.
-template <typename DbLike>
-drogon::Task<SettlementPolicy> loadPolicy(DbLike& db, const std::string& merchantId,
+drogon::Task<SettlementPolicy> loadPolicy(const drogon::orm::DbClientPtr& db,
+                                          const std::string& merchantId,
                                           const std::string& gatewayId) {
     SettlementPolicy policy;
     auto rows = co_await db->execSqlCoro(
@@ -362,8 +362,8 @@ TxnRow txnFromRow(const drogon::orm::Row& row) {
             row["amount_minor"].as<int64_t>()};
 }
 
-template <typename DbLike>
-drogon::Task<void> insertOutbox(DbLike& db, const TxnRow& txn,
+drogon::Task<void> insertOutbox(const drogon::orm::DbClientPtr& db,
+                                const TxnRow& txn,
                                 const std::string& event_type,
                                 const Json::Value& payload) {
     Json::Value stored = Json::Value(Json::objectValue);
@@ -376,13 +376,15 @@ drogon::Task<void> insertOutbox(DbLike& db, const TxnRow& txn,
     for (auto it = payload.begin(); it != payload.end(); ++it) {
         stored[it.name()] = *it;
     }
+    const std::string dedupeKey = event_type + ":" + txn.id;
+    const std::string payloadText = stored.toStyledString();
     co_await db->execSqlCoro(
         "INSERT INTO outbox_event (merchant_id, aggregate_id, event_type,"
         " rail_id, external_ref, dedupe_key, payload)"
         " VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb)"
         " ON CONFLICT (dedupe_key) DO NOTHING",
         txn.merchantId, txn.id, event_type, txn.railId, txn.externalRef,
-        event_type + ":" + txn.id, stored.toStyledString());
+        dedupeKey, payloadText);
 }
 
 // Posts the success credit for an inflow inside the caller's transaction.
@@ -390,8 +392,8 @@ drogon::Task<void> insertOutbox(DbLike& db, const TxnRow& txn,
 // verified the status transition is legal. Credits pending balance — or
 // available when the settlement due instant has already been reached
 // (T+0-like boundary) — and always stamps settlement_due_at.
-template <typename DbLike>
-drogon::Task<void> postInflowSuccess(DbLike& db, const TxnRow& txn, int fee_bps,
+drogon::Task<void> postInflowSuccess(const drogon::orm::DbClientPtr& db,
+                                     const TxnRow& txn, int fee_bps,
                                      const SettlementPolicy& policy,
                                      int64_t now_epoch) {
     auto walletRows = co_await db->execSqlCoro(
@@ -419,6 +421,10 @@ drogon::Task<void> postInflowSuccess(DbLike& db, const TxnRow& txn, int fee_bps,
 
     const int64_t total_after_gross = available + pending + txn.amount;
     const std::string ref = txn.externalRef;
+    const std::string railKey = "inflow:" + txn.id + ":rail";
+    const std::string grossKey = "inflow:" + txn.id + ":gross";
+    const std::string feeKey = "inflow:" + txn.id + ":fee";
+    const std::string feeIncomeKey = "inflow:" + txn.id + ":fee-income";
 
     co_await db->execSqlCoro(
         "INSERT INTO ledger_entry (account_code, merchant_id, wallet_id,"
@@ -426,8 +432,7 @@ drogon::Task<void> postInflowSuccess(DbLike& db, const TxnRow& txn, int fee_bps,
         " balance_after_minor, reference, idempotency_key)"
         " VALUES ('rail_float', $1::uuid, NULL, $2::uuid, 'debit', $3, $4,"
         " NULL, $5, $6)",
-        txn.merchantId, txn.id, txn.amount, txn.currency, ref,
-        "inflow:" + txn.id + ":rail");
+        txn.merchantId, txn.id, txn.amount, txn.currency, ref, railKey);
     co_await db->execSqlCoro(
         "INSERT INTO ledger_entry (account_code, merchant_id, wallet_id,"
         " transaction_id, direction, amount_minor, currency,"
@@ -435,7 +440,7 @@ drogon::Task<void> postInflowSuccess(DbLike& db, const TxnRow& txn, int fee_bps,
         " VALUES ('customer_wallet', $1::uuid, $2::uuid, $3::uuid, 'credit',"
         " $4, $5, $6, $7, $8)",
         txn.merchantId, txn.walletId, txn.id, txn.amount, txn.currency,
-        total_after_gross, ref, "inflow:" + txn.id + ":gross");
+        total_after_gross, ref, grossKey);
     if (fee > 0) {
         co_await db->execSqlCoro(
             "INSERT INTO ledger_entry (account_code, merchant_id, wallet_id,"
@@ -444,15 +449,14 @@ drogon::Task<void> postInflowSuccess(DbLike& db, const TxnRow& txn, int fee_bps,
             " VALUES ('customer_wallet', $1::uuid, $2::uuid, $3::uuid, 'debit',"
             " $4, $5, $6, $7, $8)",
             txn.merchantId, txn.walletId, txn.id, fee, txn.currency,
-            total_after_gross - fee, ref, "inflow:" + txn.id + ":fee");
+            total_after_gross - fee, ref, feeKey);
         co_await db->execSqlCoro(
             "INSERT INTO ledger_entry (account_code, merchant_id, wallet_id,"
             " transaction_id, direction, amount_minor, currency,"
             " balance_after_minor, reference, idempotency_key)"
             " VALUES ('fee_income', $1::uuid, NULL, $2::uuid, 'credit', $3,"
             " $4, NULL, $5, $6)",
-            txn.merchantId, txn.id, fee, txn.currency, ref,
-            "inflow:" + txn.id + ":fee-income");
+            txn.merchantId, txn.id, fee, txn.currency, ref, feeIncomeKey);
     }
 
     co_await db->execSqlCoro(
@@ -506,6 +510,7 @@ drogon::Task<CreatePaymentResult> createPayment(const auth::IdentityCtx& ctx,
 
     auto db = requireDb();
     std::string txnId;
+    bool replayAfterRace = false;  // set in the handler; lookup runs after it
 
     // Phase A: persist the pending payment (idempotency gate), commit.
     {
@@ -520,7 +525,7 @@ drogon::Task<CreatePaymentResult> createPayment(const auth::IdentityCtx& ctx,
                 merchantId, req.idempotency_key);
             if (!existing.empty()) {
                 if (optStr(existing[0]["request_hash"]) != requestHash) {
-                    tx->rollback();
+                    if (tx) tx->rollback();
                     throw ApiError::conflict(
                         "idempotency_conflict",
                         "Idempotency key already used with a different payload");
@@ -528,7 +533,7 @@ drogon::Task<CreatePaymentResult> createPayment(const auth::IdentityCtx& ctx,
                 CreatePaymentResult replay;
                 replay.payment = paymentToJson(existing[0]);
                 replay.replayed = true;
-                tx->rollback();
+                if (tx) tx->rollback();
                 co_return replay;
             }
             const std::string walletId = wallet.id;
@@ -541,39 +546,44 @@ drogon::Task<CreatePaymentResult> createPayment(const auth::IdentityCtx& ctx,
                 merchantId, walletId, req.amount_minor, req.currency,
                 req.idempotency_key, requestHash, req.customer_ref);
             txnId = fieldStr(inserted[0]["id"]);
-            if (!(co_await db::CommitTransaction{tx})) {
+            db::CommitTransaction committer{std::move(tx)};
+            if (!(co_await committer)) {
                 throw ApiError::unavailable("payment_unavailable",
                                             "Payment could not be persisted");
             }
         } catch (const ApiError&) {
             throw;
         } catch (const drogon::orm::DrogonDbException& e) {
-            tx->rollback();
+            if (tx) tx->rollback();
             if (!isUniqueViolation(e)) {
-                LOG_ERROR << "createPayment insert failed: " << e.what();
+                LOG_ERROR << "createPayment insert failed: " << e.base().what();
                 throw ApiError::unavailable("payment_unavailable",
                                             "Payment service unavailable");
             }
-            // Lost a concurrent-insert race: replay the winner's row.
-            auto rows = co_await db->execSqlCoro(
-                std::string("SELECT ") + kPaymentCols +
-                    ", request_hash FROM \"transaction\""
-                    " WHERE merchant_id = $1::uuid AND idempotency_key = $2",
-                merchantId, req.idempotency_key);
-            if (rows.empty()) {
-                throw ApiError::unavailable("payment_unavailable",
-                                            "Payment service unavailable");
-            }
-            if (optStr(rows[0]["request_hash"]) != requestHash) {
-                throw ApiError::conflict(
-                    "idempotency_conflict",
-                    "Idempotency key already used with a different payload");
-            }
-            CreatePaymentResult replay;
-            replay.payment = paymentToJson(rows[0]);
-            replay.replayed = true;
-            co_return replay;
+            // Lost a concurrent-insert race: replay the winner's row after
+            // the handler (awaiting inside a catch block is ill-formed).
+            replayAfterRace = true;
         }
+    }
+    if (replayAfterRace) {
+        auto rows = co_await db->execSqlCoro(
+            std::string("SELECT ") + kPaymentCols +
+                ", request_hash FROM \"transaction\""
+                " WHERE merchant_id = $1::uuid AND idempotency_key = $2",
+            merchantId, req.idempotency_key);
+        if (rows.empty()) {
+            throw ApiError::unavailable("payment_unavailable",
+                                        "Payment service unavailable");
+        }
+        if (optStr(rows[0]["request_hash"]) != requestHash) {
+            throw ApiError::conflict(
+                "idempotency_conflict",
+                "Idempotency key already used with a different payload");
+        }
+        CreatePaymentResult replay;
+        replay.payment = paymentToJson(rows[0]);
+        replay.replayed = true;
+        co_return replay;
     }
 
     // Phase B: route to a rail (outside any DB transaction).
@@ -589,25 +599,33 @@ drogon::Task<CreatePaymentResult> createPayment(const auth::IdentityCtx& ctx,
     greq.description = req.description;
 
     gateway::InflowResult gres;
+    std::string routeFailureCode;
+    std::string routeFailureMessage;
     try {
         gres = co_await gateway::defaultRouter().executeInflow(
             greq, req.rail_preference);
     } catch (const gateway::GatewayError& e) {
+        // Record only: persisting the failure awaits, which is ill-formed
+        // inside a catch handler. Handled below.
+        routeFailureCode = e.code();
+        routeFailureMessage = e.what();
+    }
+    if (!routeFailureCode.empty()) {
         // Persist the failure for audit/support, then surface the error.
         try {
             co_await db->execSqlCoro(
                 "UPDATE \"transaction\" SET status = 'failed', failure_code = $1,"
                 " updated_at = now() WHERE id = $2::uuid",
-                e.code(), txnId);
+                routeFailureCode, txnId);
         } catch (const std::exception& ex) {
             LOG_ERROR << "createPayment: could not mark txn " << txnId
                       << " failed: " << ex.what();
         }
-        if (e.code() == "no_route") {
+        if (routeFailureCode == "no_route") {
             throw ApiError::unavailable("no_route",
                                         "No enabled gateway can collect this payment");
         }
-        throw ApiError::badGateway(e.code(), e.what());
+        throw ApiError::badGateway(routeFailureCode, routeFailureMessage);
     }
 
     // Phase C: record rail outcome; post success credit when synchronous.
@@ -647,7 +665,8 @@ drogon::Task<CreatePaymentResult> createPayment(const auth::IdentityCtx& ctx,
                     " WHERE id = $4::uuid",
                     gres.gateway_id, gres.external_ref, gres.instruction, txnId);
             }
-            if (!(co_await db::CommitTransaction{tx})) {
+            db::CommitTransaction committer{std::move(tx)};
+            if (!(co_await committer)) {
                 LOG_ERROR << "createPayment: commit failed for txn " << txnId
                           << " rail_ref=" << gres.external_ref
                           << " (rail may have accepted; reconcile by reference)";
@@ -657,7 +676,7 @@ drogon::Task<CreatePaymentResult> createPayment(const auth::IdentityCtx& ctx,
         } catch (const ApiError&) {
             throw;
         } catch (const std::exception& e) {
-            tx->rollback();
+            if (tx) tx->rollback();
             LOG_ERROR << "createPayment finalize failed: " << e.what();
             throw ApiError::unavailable("payment_unavailable",
                                         "Payment service unavailable");
@@ -685,12 +704,14 @@ drogon::Task<Json::Value> getPayment(const auth::IdentityCtx& ctx,
     }
     auto db = requireDb();
     try {
+        const std::string scope =
+            ctx.isMerchant() ? ctx.merchantId : std::string{};
         auto rows = co_await db->execSqlCoro(
             std::string("SELECT ") + kPaymentCols +
                 " FROM \"transaction\""
                 " WHERE id = $1::uuid AND type = 'inflow'"
                 " AND ($2 = '' OR merchant_id = $2::uuid)",
-            payment_id, ctx.isMerchant() ? ctx.merchantId : std::string{});
+            payment_id, scope);
         if (rows.empty()) {
             throw ApiError::notFound("payment_not_found", "Payment not found");
         }
@@ -723,7 +744,8 @@ drogon::Task<Json::Value> listPayments(const auth::IdentityCtx& ctx,
                 " AND ($2 = '' OR status = $2)"
                 " AND ($3 = '' OR (created_at, id) < ($3::timestamptz, $4::uuid))"
                 " ORDER BY created_at DESC, id DESC LIMIT $5",
-            merchantScope, status, cursor_ts, cursor_id, limit + 1);
+            merchantScope, status, cursor_ts, cursor_id,
+            static_cast<int64_t>(limit + 1));
         Json::Value items(Json::arrayValue);
         const bool hasMore = static_cast<int>(rows.size()) > limit;
         const int take = hasMore ? limit : static_cast<int>(rows.size());
@@ -766,7 +788,7 @@ drogon::Task<WebhookApplyResult> applyWebhookOutcome(
                 " ORDER BY (external_ref = $2) DESC LIMIT 1 FOR UPDATE",
             gateway_id, parsed.external_ref);
         if (rows.empty()) {
-            tx->rollback();
+            if (tx) tx->rollback();
             result.reason = "transaction_not_found";
             co_return result;
         }
@@ -788,7 +810,8 @@ drogon::Task<WebhookApplyResult> applyWebhookOutcome(
                     co_await loadPolicy(tx, txn.merchantId, gateway_id);
                 co_await postInflowSuccess(tx, txn, fee_bps, policy,
                                            nowEpochSeconds());
-                if (!(co_await db::CommitTransaction{tx})) {
+                db::CommitTransaction committer{std::move(tx)};
+                if (!(co_await committer)) {
                     throw ApiError::unavailable("webhook_unavailable",
                                                 "Webhook outcome could not be applied");
                 }
@@ -797,7 +820,7 @@ drogon::Task<WebhookApplyResult> applyWebhookOutcome(
                 result.reason = "credited";
                 co_return result;
             }
-            tx->rollback();
+            if (tx) tx->rollback();
             result.duplicate = terminal_success;
             result.reason =
                 terminal_success ? "already_succeeded" : "terminal_state";
@@ -814,7 +837,8 @@ drogon::Task<WebhookApplyResult> applyWebhookOutcome(
                 Json::Value payload;
                 payload["failureCode"] = "provider_failed";
                 co_await insertOutbox(tx, txn, "payment.failed", payload);
-                if (!(co_await db::CommitTransaction{tx})) {
+                db::CommitTransaction committer{std::move(tx)};
+                if (!(co_await committer)) {
                     throw ApiError::unavailable("webhook_unavailable",
                                                 "Webhook outcome could not be applied");
                 }
@@ -823,7 +847,7 @@ drogon::Task<WebhookApplyResult> applyWebhookOutcome(
                 result.reason = "marked_failed";
                 co_return result;
             }
-            tx->rollback();
+            if (tx) tx->rollback();
             result.duplicate = terminal_failed || terminal_success;
             result.reason = txn.status == "expired" ? "already_expired"
                                                     : "terminal_state";
@@ -831,13 +855,13 @@ drogon::Task<WebhookApplyResult> applyWebhookOutcome(
         }
 
         // Pending/Unknown/Reversed/Expired hints: acknowledgement only.
-        tx->rollback();
+        if (tx) tx->rollback();
         result.reason = "no_action_for_hint";
         co_return result;
     } catch (const ApiError&) {
         throw;
     } catch (const std::exception& e) {
-        tx->rollback();
+        if (tx) tx->rollback();
         LOG_ERROR << "applyWebhookOutcome failed: " << e.what();
         throw ApiError::unavailable("webhook_unavailable",
                                     "Webhook processing unavailable");
@@ -870,12 +894,16 @@ drogon::Task<int64_t> expireStalePayments(int64_t ttl_seconds) {
             co_await insertOutbox(tx, txn, "payment.expired", payload);
             ++count;
         }
-        if (count > 0 && !(co_await db::CommitTransaction{tx})) {
-            tx->rollback();
+        bool committedAll = true;
+        if (count > 0) {
+            db::CommitTransaction committer{std::move(tx)};
+            committedAll = co_await committer;
+        }
+        if (!committedAll) {
             throw ApiError::unavailable("payment_unavailable",
                                         "Expiry sweep could not commit");
         }
-        if (count == 0) tx->rollback();
+        if (count == 0) if (tx) tx->rollback();
         if (count > 0) {
             LOG_INFO << "expireStalePayments: expired " << count << " payment(s)";
         }
@@ -883,7 +911,7 @@ drogon::Task<int64_t> expireStalePayments(int64_t ttl_seconds) {
     } catch (const ApiError&) {
         throw;
     } catch (const std::exception& e) {
-        tx->rollback();
+        if (tx) tx->rollback();
         LOG_ERROR << "expireStalePayments failed: " << e.what();
         throw ApiError::unavailable("payment_unavailable",
                                     "Payment service unavailable");

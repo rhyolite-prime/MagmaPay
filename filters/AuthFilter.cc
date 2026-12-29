@@ -84,8 +84,9 @@ void AuthFilter::doFilter(const drogon::HttpRequestPtr& req,
             request->attributes()->insert("mp_merchant_code", ctx.merchantCode);
             request->attributes()->insert("mp_email", ctx.email);
             request->attributes()->insert("mp_role", ctx.role);
-            request->attributes()->insert("mp_totp_enrolled",
-                                          ctx.totpEnrolled ? "1" : "0");
+            request->attributes()->insert(
+                "mp_totp_enrolled",
+                ctx.totpEnrolled ? std::string("1") : std::string("0"));
             next();
         } catch (const ApiError& e) {
             deny(callback, e);

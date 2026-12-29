@@ -10,7 +10,7 @@ namespace magmapay::gateway {
 // router tests and sandbox demos. No network, no secrets.
 //
 // Behaviour knobs (by convention, for tests):
-//  - inflow with idempotency_key containing "fail-init" throws a retryable
+//  - account_id == "fail_transient": every inflow throws a retryable
 //    provider_unavailable GatewayError (exercises router fallback);
 //  - payout with amount_minor == 13 throws the same (fallback probe);
 //  - checkStatus: refs containing "fail" -> Failed, everything else Success;

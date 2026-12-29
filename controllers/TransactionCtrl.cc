@@ -29,10 +29,13 @@ drogon::Task<drogon::HttpResponsePtr> TransactionCtrl::list(drogon::HttpRequestP
     try {
         requireAuthenticated(req);
         const auto ctx = auth::identityFromRequest(req);
+        const std::string merchantId = req->getParameter("merchant_id");
+        const std::string status = req->getParameter("status");
+        const std::string type = req->getParameter("type");
+        const std::string cursorTs = req->getParameter("cursor_ts");
+        const std::string cursorId = req->getParameter("cursor_id");
         co_return api::successResponse(co_await ledger::listTransactions(
-            ctx, req->getParameter("merchant_id"), req->getParameter("status"),
-            req->getParameter("type"), limitParam(req),
-            req->getParameter("cursor_ts"), req->getParameter("cursor_id")));
+            ctx, merchantId, status, type, limitParam(req), cursorTs, cursorId));
     } catch (const ApiError& e) {
         co_return api::errorResponse(e);
     } catch (const std::exception& e) {

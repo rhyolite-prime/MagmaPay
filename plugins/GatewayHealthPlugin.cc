@@ -19,7 +19,7 @@ void GatewayHealthPlugin::initAndStart(const Json::Value& config) {
 
 void GatewayHealthPlugin::shutdown() {
     if (started_) {
-        drogon::app().getLoop()->cancel(timer_);
+        drogon::app().getLoop()->invalidateTimer(timer_);
         started_ = false;
     }
 }
@@ -38,8 +38,12 @@ void GatewayHealthPlugin::sweep() {
             } catch (const std::exception& e) {
                 error = e.what();
             }
-            gateway::GatewayRegistry::instance().recordOutcome(
-                adapter->config().id, ok, error);
+            try {
+                gateway::GatewayRegistry::instance().recordOutcome(
+                    adapter->config().id, ok, error);
+            } catch (const std::exception& e) {
+                LOG_ERROR << "Health sweep recordOutcome failed: " << e.what();
+            }
         });
     }
 }

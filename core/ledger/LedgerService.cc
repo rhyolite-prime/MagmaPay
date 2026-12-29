@@ -18,8 +18,8 @@ Json::Value optStr(const drogon::orm::Field& f) {
     return Json::Value(f.as<std::string>());
 }
 
-bool isUniqueViolation(const std::exception& e) {
-    const std::string msg = e.what();
+bool isUniqueViolation(const drogon::orm::DrogonDbException& e) {
+    const std::string msg = e.base().what();
     return msg.find("duplicate key") != std::string::npos ||
            msg.find("unique") != std::string::npos;
 }
@@ -50,7 +50,7 @@ struct WalletRow {
 
 // Locks the two wallets in id order (deadlock avoidance) inside `tx`.
 drogon::Task<std::map<std::string, WalletRow>> lockWallets(
-    const drogon::orm::DbConnectionPtr& tx, const std::string& a,
+    const drogon::orm::DbClientPtr& tx, const std::string& a,
     const std::string& b) {
     auto rows = co_await tx->execSqlCoro(
         "SELECT id::text AS id, merchant_id::text AS merchant_id, currency,"
@@ -70,7 +70,7 @@ drogon::Task<std::map<std::string, WalletRow>> lockWallets(
     co_return out;
 }
 
-drogon::Task<void> requireMerchantsActive(const drogon::orm::DbConnectionPtr& tx,
+drogon::Task<void> requireMerchantsActive(const drogon::orm::DbClientPtr& tx,
                                           const std::string& m1,
                                           const std::string& m2) {
     auto rows = co_await tx->execSqlCoro(
@@ -153,20 +153,20 @@ drogon::Task<TransferResult> transferInternal(const auth::IdentityCtx& ctx,
     try {
         auto wallets = co_await lockWallets(tx, req.fromWalletId, req.toWalletId);
         if (wallets.size() < 2) {
-            tx->rollback();
+            if (tx) tx->rollback();
             throw ApiError::notFound("wallet_not_found", "Wallet not found");
         }
         const WalletRow& from = wallets[req.fromWalletId];
         const WalletRow& to = wallets[req.toWalletId];
         if (ctx.isMerchant() && from.merchantId != ctx.merchantId) {
-            tx->rollback();
+            if (tx) tx->rollback();
             throw ApiError::forbidden("forbidden",
                                       "Source wallet does not belong to your merchant");
         }
         const std::string currency =
             req.currency.empty() ? from.currency : req.currency;
         if (currency != from.currency || currency != to.currency) {
-            tx->rollback();
+            if (tx) tx->rollback();
             throw ApiError::badRequest("currency_mismatch",
                                        "Wallet currencies do not match the request");
         }
@@ -177,7 +177,7 @@ drogon::Task<TransferResult> transferInternal(const auth::IdentityCtx& ctx,
             from.merchantId, req.idempotencyKey);
         if (!existing.empty()) {
             if (fieldStr(existing[0]["request_hash"]) != requestHash) {
-                tx->rollback();
+                if (tx) tx->rollback();
                 throw ApiError::conflict(
                     "idempotency_conflict",
                     "Idempotency key was already used with a different payload");
@@ -187,12 +187,12 @@ drogon::Task<TransferResult> transferInternal(const auth::IdentityCtx& ctx,
             replay.replayed = true;
             replay.fromAvailableAfter = from.available;
             replay.toAvailableAfter = to.available;
-            tx->rollback();
+            if (tx) tx->rollback();
             co_return replay;
         }
         co_await requireMerchantsActive(tx, from.merchantId, to.merchantId);
         if (from.available < req.amountMinor + feeMinor) {
-            tx->rollback();
+            if (tx) tx->rollback();
             throw ApiError::conflict("insufficient_funds",
                                      "Source wallet balance is insufficient");
         }
@@ -223,6 +223,7 @@ drogon::Task<TransferResult> transferInternal(const auth::IdentityCtx& ctx,
             " $4, $5, $6, $7, $8)",
             from.id, from.merchantId, txnId, req.amountMinor + feeMinor, currency,
             fromAfter, req.reference, req.idempotencyKey);
+        const std::string feeKey = req.idempotencyKey + ":fee";
         if (feeMinor > 0) {
             co_await tx->execSqlCoro(
                 "INSERT INTO ledger_entry (wallet_id, merchant_id, transaction_id,"
@@ -231,7 +232,7 @@ drogon::Task<TransferResult> transferInternal(const auth::IdentityCtx& ctx,
                 " VALUES (NULL, $1::uuid, $2::uuid, 'fee_income', 'credit', $3,"
                 " $4, NULL, $5, $6)",
                 from.merchantId, txnId, feeMinor, currency, req.reference,
-                req.idempotencyKey + ":fee");
+                feeKey);
         }
         // Outbox events for both parties (FR-6.3; drained in Phase 7).
         {
@@ -243,18 +244,20 @@ drogon::Task<TransferResult> transferInternal(const auth::IdentityCtx& ctx,
             payload["feeMinor"] = feeMinor;
             payload["currency"] = currency;
             const std::string payload_text = payload.toStyledString();
+            const std::string completedKey = "transfer.completed:" + txnId;
+            const std::string receivedKey = "transfer.received:" + txnId;
             co_await tx->execSqlCoro(
                 "INSERT INTO outbox_event (merchant_id, aggregate_id,"
                 " event_type, dedupe_key, payload)"
                 " VALUES ($1::uuid, $2::uuid, 'transfer.completed', $3, $4::jsonb)"
                 " ON CONFLICT (dedupe_key) DO NOTHING",
-                from.merchantId, txnId, "transfer.completed:" + txnId, payload_text);
+                from.merchantId, txnId, completedKey, payload_text);
             co_await tx->execSqlCoro(
                 "INSERT INTO outbox_event (merchant_id, aggregate_id,"
                 " event_type, dedupe_key, payload)"
                 " VALUES ($1::uuid, $2::uuid, 'transfer.received', $3, $4::jsonb)"
                 " ON CONFLICT (dedupe_key) DO NOTHING",
-                to.merchantId, txnId, "transfer.received:" + txnId, payload_text);
+                to.merchantId, txnId, receivedKey, payload_text);
         }
         co_await tx->execSqlCoro(
             "INSERT INTO ledger_entry (wallet_id, merchant_id, transaction_id,"
@@ -264,7 +267,8 @@ drogon::Task<TransferResult> transferInternal(const auth::IdentityCtx& ctx,
             " $4, $5, $6, $7, $8)",
             to.id, to.merchantId, txnId, req.amountMinor, currency, toAfter,
             req.reference, req.idempotencyKey);
-        if (!(co_await db::CommitTransaction{tx})) {
+        db::CommitTransaction committer{std::move(tx)};
+        if (!(co_await committer)) {
             throw ApiError::unavailable("ledger_unavailable",
                                         "Ledger transaction could not commit");
         }
@@ -276,13 +280,13 @@ drogon::Task<TransferResult> transferInternal(const auth::IdentityCtx& ctx,
     } catch (const ApiError&) {
         throw;
     } catch (const drogon::orm::DrogonDbException& e) {
-        tx->rollback();
+        if (tx) tx->rollback();
         if (isUniqueViolation(e)) {
             throw ApiError::conflict(
                 "idempotency_conflict",
                 "Idempotency key was already used with a different payload");
         }
-        LOG_ERROR << "transferInternal failed: " << e.what();
+        LOG_ERROR << "transferInternal failed: " << e.base().what();
         throw ApiError::unavailable("ledger_unavailable",
                                     "Ledger service unavailable");
     }
@@ -311,14 +315,14 @@ drogon::Task<TransferResult> reverseTransaction(const auth::IdentityCtx& ctx,
             " FROM \"transaction\" WHERE id = $1::uuid FOR UPDATE",
             req.transactionId);
         if (origRows.empty()) {
-            tx->rollback();
+            if (tx) tx->rollback();
             throw ApiError::notFound("transaction_not_found",
                                      "Transaction not found");
         }
         const auto& orig = origRows[0];
         const std::string origMerchant = fieldStr(orig["merchant_id"]);
         if (ctx.isMerchant() && origMerchant != ctx.merchantId) {
-            tx->rollback();
+            if (tx) tx->rollback();
             throw ApiError::notFound("transaction_not_found",
                                      "Transaction not found");
         }
@@ -329,14 +333,14 @@ drogon::Task<TransferResult> reverseTransaction(const auth::IdentityCtx& ctx,
         const int64_t amount = orig["amount_minor"].as<int64_t>();
         const std::string currency = fieldStr(orig["currency"]);
         if (origType != "transfer" || origFrom.empty() || origTo.empty()) {
-            tx->rollback();
+            if (tx) tx->rollback();
             throw ApiError::badRequest(
                 "unsupported_reversal",
                 "Only internal transfers can be reversed in Phase 1");
         }
         auto wallets = co_await lockWallets(tx, origFrom, origTo);
         if (wallets.size() < 2) {
-            tx->rollback();
+            if (tx) tx->rollback();
             throw ApiError::notFound("wallet_not_found", "Wallet not found");
         }
         const WalletRow& origFromW = wallets[origFrom];
@@ -349,7 +353,7 @@ drogon::Task<TransferResult> reverseTransaction(const auth::IdentityCtx& ctx,
             origMerchant, req.idempotencyKey);
         if (!existing.empty()) {
             if (fieldStr(existing[0]["request_hash"]) != requestHash) {
-                tx->rollback();
+                if (tx) tx->rollback();
                 throw ApiError::conflict(
                     "idempotency_conflict",
                     "Idempotency key was already used with a different payload");
@@ -359,18 +363,18 @@ drogon::Task<TransferResult> reverseTransaction(const auth::IdentityCtx& ctx,
             replay.replayed = true;
             replay.fromAvailableAfter = origFromW.available;
             replay.toAvailableAfter = origToW.available;
-            tx->rollback();
+            if (tx) tx->rollback();
             co_return replay;
         }
         if (origStatus != "succeeded") {
-            tx->rollback();
+            if (tx) tx->rollback();
             throw ApiError::conflict("not_reversible",
                                      "Only a succeeded transfer can be reversed");
         }
         co_await requireMerchantsActive(tx, origFromW.merchantId,
                                         origToW.merchantId);
         if (origToW.available < amount) {
-            tx->rollback();
+            if (tx) tx->rollback();
             throw ApiError::conflict(
                 "insufficient_to_reverse",
                 "Receiving wallet no longer holds enough to reverse");
@@ -417,7 +421,8 @@ drogon::Task<TransferResult> reverseTransaction(const auth::IdentityCtx& ctx,
         co_await tx->execSqlCoro(
             "UPDATE \"transaction\" SET status = 'reversed' WHERE id = $1::uuid",
             req.transactionId);
-        if (!(co_await db::CommitTransaction{tx})) {
+        db::CommitTransaction committer{std::move(tx)};
+        if (!(co_await committer)) {
             throw ApiError::unavailable("ledger_unavailable",
                                         "Ledger transaction could not commit");
         }
@@ -429,13 +434,13 @@ drogon::Task<TransferResult> reverseTransaction(const auth::IdentityCtx& ctx,
     } catch (const ApiError&) {
         throw;
     } catch (const drogon::orm::DrogonDbException& e) {
-        tx->rollback();
+        if (tx) tx->rollback();
         if (isUniqueViolation(e)) {
             throw ApiError::conflict(
                 "idempotency_conflict",
                 "Idempotency key was already used with a different payload");
         }
-        LOG_ERROR << "reverseTransaction failed: " << e.what();
+        LOG_ERROR << "reverseTransaction failed: " << e.base().what();
         throw ApiError::unavailable("ledger_unavailable",
                                     "Ledger service unavailable");
     }
@@ -500,8 +505,9 @@ drogon::Task<Json::Value> listTransactions(const auth::IdentityCtx& ctx,
             " AND ($3 = '' OR type = $3)"
             " AND ($4 = '' OR (created_at, id) < ($4::timestamptz, $5::uuid))"
             " ORDER BY created_at DESC, id DESC LIMIT $6";
-        auto rows = co_await db->execSqlCoro(sql, merchantId, status, type, cursorTs,
-                                            cursorId, limit + 1);
+        auto rows = co_await db->execSqlCoro(
+            sql, merchantId, status, type, cursorTs, cursorId,
+            static_cast<int64_t>(limit + 1));
         Json::Value items(Json::arrayValue);
         const bool hasMore = static_cast<int>(rows.size()) > limit;
         const int take = hasMore ? limit : static_cast<int>(rows.size());

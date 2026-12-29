@@ -42,3 +42,7 @@ frontend/.data/
 .DS_Store
 .vscode/
 .idea/
+
+# local build trees
+build-local/
+build-asan/

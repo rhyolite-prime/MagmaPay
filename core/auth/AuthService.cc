@@ -1,4 +1,5 @@
 #include "AuthService.h"
+#include <optional>
 #include "Crypto.h"
 #include "PasswordHasher.h"
 #include "TotpService.h"
@@ -147,9 +148,9 @@ drogon::Task<LoginBeginResult> beginLogin(std::string realm,
                                     "Authentication service unavailable");
     }
     try {
-        drogon::orm::Result rows;
+        std::optional<drogon::orm::Result> rowsOpt;
         if (realm == "merchant") {
-            rows = co_await db->execSqlCoro(
+            rowsOpt = co_await db->execSqlCoro(
                 "SELECT u.id::text AS id, u.merchant_id::text AS merchant_id,"
                 " u.email, u.password_hash, u.role, u.status,"
                 " (u.totp_enrolled_at IS NOT NULL) AS totp_enrolled,"
@@ -158,12 +159,13 @@ drogon::Task<LoginBeginResult> beginLogin(std::string realm,
                 " WHERE m.merchant_code = $1 AND u.email = $2",
                 merchantCode, email);
         } else {
-            rows = co_await db->execSqlCoro(
+            rowsOpt = co_await db->execSqlCoro(
                 "SELECT id::text AS id, email, password_hash, role, status,"
                 " (totp_enrolled_at IS NOT NULL) AS totp_enrolled"
                 " FROM platform_user WHERE email = $1",
                 email);
         }
+        const auto& rows = *rowsOpt;
         if (rows.empty()) {
             (void)verifyPassword(password, kDummyHash);  // timing equaliser
             throw invalidCredentials();

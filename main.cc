@@ -1,5 +1,9 @@
 #include <drogon/drogon.h>
+#include <drogon/DrClassMap.h>
 #include "core/auth/AuthService.h"
+#include "filters/AuthFilter.h"
+#include "filters/TenantFilter.h"
+#include "filters/RbacFilter.h"
 #include "gateways/registry/GatewayRegistry.h"
 #include "core/payments/PaymentService.h"
 #include "core/payments/PayoutService.h"
@@ -71,14 +75,55 @@ int main() {
             } catch (...) {
                 LOG_ERROR << "Payment expiry sweep failed with unknown error";
             }
+            try {
+                // Pick up gateways enabled/disabled/edited in the DB.
+                co_await magmapay::gateway::GatewayRegistry::instance()
+                    .loadFromDatabase();
+            } catch (const std::exception& e) {
+                LOG_ERROR << "Gateway registry reload failed: " << e.what();
+            } catch (...) {
+                LOG_ERROR << "Gateway registry reload failed with unknown error";
+            }
         });
     });
     // Load the gateway registry from the `gateway` table (Phase 2). Runs
     // async; until it lands the router simply reports no_route, and
     // GatewayHealthPlugin sweeps start once adapters register.
     drogon::async_run([]() -> drogon::Task<void> {
-        co_await magmapay::gateway::GatewayRegistry::instance().loadFromDatabase();
+        try {
+            auto& registry = magmapay::gateway::GatewayRegistry::instance();
+            for (int attempt = 0; attempt < 240; ++attempt) {
+                if (co_await registry.loadFromDatabase()) break;
+                co_await drogon::sleepCoro(drogon::app().getLoop(), 0.25);
+            }
+        } catch (const std::exception& e) {
+            LOG_ERROR << "Gateway registry startup load failed: " << e.what();
+        } catch (...) {
+            LOG_ERROR << "Gateway registry startup load failed (unknown)";
+        }
     });
+    // Controllers bind filters by short name ("AuthFilter", ...), but
+    // Drogon's reflection registers namespaced classes under their qualified
+    // name ("magmapay::AuthFilter"). Register short-name aliases so route
+    // binding resolves them.
+    drogon::DrClassMap::registerClass(
+        "AuthFilter",
+        []() -> drogon::DrObjectBase* { return new magmapay::AuthFilter(); },
+        []() -> std::shared_ptr<drogon::DrObjectBase> {
+            return std::make_shared<magmapay::AuthFilter>();
+        });
+    drogon::DrClassMap::registerClass(
+        "TenantFilter",
+        []() -> drogon::DrObjectBase* { return new magmapay::TenantFilter(); },
+        []() -> std::shared_ptr<drogon::DrObjectBase> {
+            return std::make_shared<magmapay::TenantFilter>();
+        });
+    drogon::DrClassMap::registerClass(
+        "RbacFilter",
+        []() -> drogon::DrObjectBase* { return new magmapay::RbacFilter(); },
+        []() -> std::shared_ptr<drogon::DrObjectBase> {
+            return std::make_shared<magmapay::RbacFilter>();
+        });
     // Run HTTP framework; this blocks in the internal event loop.
     drogon::app().run();
     return 0;

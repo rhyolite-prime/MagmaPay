@@ -189,13 +189,13 @@ drogon::Task<Json::Value> createBeneficiary(const auth::IdentityCtx& ctx,
     } catch (const ApiError&) {
         throw;
     } catch (const drogon::orm::DrogonDbException& e) {
-        const std::string msg = e.what();
+        const std::string msg = e.base().what();
         if (msg.find("duplicate key") != std::string::npos ||
             msg.find("unique") != std::string::npos) {
             throw ApiError::conflict("beneficiary_exists",
                                      "This destination is already saved");
         }
-        LOG_ERROR << "createBeneficiary failed: " << e.what();
+        LOG_ERROR << "createBeneficiary failed: " << e.base().what();
         throw ApiError::unavailable("beneficiary_unavailable",
                                     "Beneficiary service unavailable");
     }
@@ -216,7 +216,8 @@ drogon::Task<Json::Value> listBeneficiaries(const auth::IdentityCtx& ctx,
                 " WHERE ($1 = '' OR merchant_id = $1::uuid)"
                 " AND ($2 = '' OR (created_at, id) < ($2::timestamptz, $3::uuid))"
                 " ORDER BY created_at DESC, id DESC LIMIT $4",
-            merchantId, cursorTs, cursorId, limit + 1);
+            merchantId, cursorTs, cursorId,
+            static_cast<int64_t>(limit + 1));
         Json::Value items(Json::arrayValue);
         const bool hasMore = static_cast<int>(rows.size()) > limit;
         const int take = hasMore ? limit : static_cast<int>(rows.size());
@@ -247,11 +248,13 @@ drogon::Task<Json::Value> getBeneficiary(const auth::IdentityCtx& ctx,
                                          const std::string& beneficiaryId) {
     auto db = requireDb();
     try {
+        const std::string scope =
+            ctx.isMerchant() ? ctx.merchantId : std::string{};
         auto rows = co_await db->execSqlCoro(
             std::string("SELECT ") + kBeneficiaryCols +
                 " FROM beneficiary WHERE id = $1::uuid"
                 " AND ($2 = '' OR merchant_id = $2::uuid)",
-            beneficiaryId, ctx.isMerchant() ? ctx.merchantId : std::string{});
+            beneficiaryId, scope);
         if (rows.empty()) {
             throw ApiError::notFound("beneficiary_not_found",
                                      "Beneficiary not found");
@@ -270,12 +273,14 @@ drogon::Task<Json::Value> disableBeneficiary(const auth::IdentityCtx& ctx,
                                              const std::string& beneficiaryId) {
     auto db = requireDb();
     try {
+        const std::string scope =
+            ctx.isMerchant() ? ctx.merchantId : std::string{};
         auto rows = co_await db->execSqlCoro(
             std::string("UPDATE beneficiary SET status = 'disabled',"
                         " updated_at = now() WHERE id = $1::uuid"
                         " AND ($2 = '' OR merchant_id = $2::uuid) RETURNING ") +
                 kBeneficiaryCols,
-            beneficiaryId, ctx.isMerchant() ? ctx.merchantId : std::string{});
+            beneficiaryId, scope);
         if (rows.empty()) {
             throw ApiError::notFound("beneficiary_not_found",
                                      "Beneficiary not found");

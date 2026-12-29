@@ -159,12 +159,12 @@ void GatewayRegistry::loadFromConfig(const std::string& json_config) {
     }
 }
 
-drogon::Task<void> GatewayRegistry::loadFromDatabase() {
+drogon::Task<bool> GatewayRegistry::loadFromDatabase() {
     auto db = drogon::app().getDbClient();
     if (!db) {
         LOG_WARN << "GatewayRegistry: no DB client yet — gateway table not "
-                    "loaded (retry from an admin action or restart)";
-        co_return;
+                    "loaded (startup retry / hourly reload will pick it up)";
+        co_return false;
     }
     try {
         const auto rows = co_await db->execSqlCoro(
@@ -173,6 +173,12 @@ drogon::Task<void> GatewayRegistry::loadFromDatabase() {
             " fee_schedule::text AS fee_schedule,"
             " limits::text AS limits, timeout_ms, enabled, health_status,"
             " account_id FROM gateway ORDER BY id");
+        // Build the replacement set locally, then swap atomically so
+        // in-flight requests keep working on the previous adapters and
+        // rows deleted/disabled in the DB disappear on reload.
+        std::unordered_map<std::string, std::shared_ptr<GatewayAdapter>> fresh;
+        std::unordered_map<std::string, bool> freshEnabled;
+        std::unordered_map<std::string, std::string> freshStoredHealth;
         int loaded = 0;
         for (const auto& row : rows) {
             Json::Value obj;
@@ -205,18 +211,31 @@ drogon::Task<void> GatewayRegistry::loadFromDatabase() {
                 continue;
             }
             adapter->configure(cfg);
-            registerAdapter(adapter);
-            {
-                std::lock_guard lock(health_mtx_);
-                health_[cfg.id].stored_status = str("health_status");
-                if (health_[cfg.id].stored_status.empty())
-                    health_[cfg.id].stored_status = "unknown";
-            }
+            fresh[cfg.id] = adapter;
+            freshEnabled[cfg.id] = cfg.enabled;
+            freshStoredHealth[cfg.id] = str("health_status");
             ++loaded;
         }
+        {
+            std::unique_lock lock(mtx_);
+            adapters_ = std::move(fresh);
+            enabled_ = std::move(freshEnabled);
+        }
+        {
+            // Seed persisted health for newly-seen gateways; existing
+            // entries keep their live counters/status across reloads.
+            std::lock_guard lock(health_mtx_);
+            for (const auto& [id, stored] : freshStoredHealth) {
+                auto& entry = health_[id];
+                if (entry.stored_status.empty())
+                    entry.stored_status = stored.empty() ? "unknown" : stored;
+            }
+        }
         LOG_INFO << "GatewayRegistry: loaded " << loaded << " gateway(s) from DB";
+        co_return true;
     } catch (const std::exception& e) {
         LOG_ERROR << "GatewayRegistry::loadFromDatabase failed: " << e.what();
+        co_return false;
     }
 }
 

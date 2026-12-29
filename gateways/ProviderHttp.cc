@@ -86,7 +86,7 @@ drogon::Task<ProviderResponse> callJson(
         req->addHeader(key.c_str(), value.c_str());
     }
     if (body != nullptr) {
-        req->setContentType(drogon::CT_APPLICATION_JSON);
+        req->setContentTypeCode(drogon::CT_APPLICATION_JSON);
         Json::StreamWriterBuilder builder;
         builder["indentation"] = "";
         req->setBody(Json::writeString(builder, *body));

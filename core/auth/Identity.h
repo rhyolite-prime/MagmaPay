@@ -27,8 +27,8 @@ struct IdentityCtx {
 };
 
 inline std::string attrString(const drogon::HttpRequestPtr& req, const char* key) {
-    if (auto* v = req->attributes()->get<std::string>(key)) return *v;
-    return {};
+    // Attributes::get<T> returns a const T& (default-constructed when absent).
+    return req->attributes()->get<std::string>(key);
 }
 
 inline IdentityCtx identityFromRequest(const drogon::HttpRequestPtr& req) {

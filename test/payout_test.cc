@@ -5,51 +5,52 @@ using namespace magmapay::beneficiaries;
 
 namespace {
 
-void checkMsisdn(const char* raw, const char* wantNormalized,
-                 const char* wantNetwork) {
+// Plain predicates (no CHECK here: the drogon test CHECK macro is only
+// valid directly inside a DROGON_TEST body).
+bool msisdnOk(const char* raw, const char* wantNormalized,
+              const char* wantNetwork) {
     std::string normalized, network;
-    CHECK(normalizeMsisdn(raw, normalized, network));
-    CHECK(normalized == wantNormalized);
-    CHECK(network == wantNetwork);
+    return normalizeMsisdn(raw, normalized, network) &&
+           normalized == wantNormalized && network == wantNetwork;
 }
 
-void checkMsisdnInvalid(const char* raw) {
+bool msisdnRejected(const char* raw) {
     std::string normalized, network;
-    CHECK(!normalizeMsisdn(raw, normalized, network));
+    return !normalizeMsisdn(raw, normalized, network);
 }
 
 }  // namespace
 
 DROGON_TEST(PayoutMsisdnNormalizationTest) {
     // Local 0XXXXXXXXX form.
-    checkMsisdn("0244123456", "233244123456", "mtn");
-    checkMsisdn("0204123456", "233204123456", "vodafone");
-    checkMsisdn("0274123456", "233274123456", "airteltigo");
+    CHECK(msisdnOk("0244123456", "233244123456", "mtn"));
+    CHECK(msisdnOk("0204123456", "233204123456", "vodafone"));
+    CHECK(msisdnOk("0274123456", "233274123456", "airteltigo"));
     // International forms.
-    checkMsisdn("+233244123456", "233244123456", "mtn");
-    checkMsisdn("233504123456", "233504123456", "vodafone");
-    checkMsisdn("233564123456", "233564123456", "airteltigo");
+    CHECK(msisdnOk("+233244123456", "233244123456", "mtn"));
+    CHECK(msisdnOk("233504123456", "233504123456", "vodafone"));
+    CHECK(msisdnOk("233564123456", "233564123456", "airteltigo"));
     // Separators are ignored.
-    checkMsisdn("024 412-3456", "233244123456", "mtn");
-    checkMsisdn("+233 55 412 3456", "233554123456", "mtn");
+    CHECK(msisdnOk("024 412-3456", "233244123456", "mtn"));
+    CHECK(msisdnOk("+233 55 412 3456", "233554123456", "mtn"));
     // Known MTN prefixes.
-    checkMsisdn("0254123456", "233254123456", "mtn");
-    checkMsisdn("0294123456", "233294123456", "mtn");
-    checkMsisdn("0534123456", "233534123456", "mtn");
-    checkMsisdn("0594123456", "233594123456", "mtn");
+    CHECK(msisdnOk("0254123456", "233254123456", "mtn"));
+    CHECK(msisdnOk("0294123456", "233294123456", "mtn"));
+    CHECK(msisdnOk("0534123456", "233534123456", "mtn"));
+    CHECK(msisdnOk("0594123456", "233594123456", "mtn"));
 }
 
 DROGON_TEST(PayoutMsisdnInvalidTest) {
-    checkMsisdnInvalid("");              // empty
-    checkMsisdnInvalid("024412345");     // too short (9 digits)
-    checkMsisdnInvalid("02441234567");   // too long (11 digits)
-    checkMsisdnInvalid("244123456");     // bare national number, no trunk/country
-    checkMsisdnInvalid("0144123456");    // unknown 01 prefix
-    checkMsisdnInvalid("0234123456");    // unknown 23 prefix
-    checkMsisdnInvalid("02441abcde");    // letters
-    checkMsisdnInvalid("+23324412345");  // short international
-    checkMsisdnInvalid("2332441234567"); // long international
-    checkMsisdnInvalid("+999244123456"); // wrong country code
+    CHECK(msisdnRejected(""));              // empty
+    CHECK(msisdnRejected("024412345"));     // too short (9 digits)
+    CHECK(msisdnRejected("02441234567"));   // too long (11 digits)
+    CHECK(msisdnRejected("244123456"));     // bare national, no trunk/country
+    CHECK(msisdnRejected("0144123456"));    // unknown 01 prefix
+    CHECK(msisdnRejected("0234123456"));    // unknown 23 prefix
+    CHECK(msisdnRejected("02441abcde"));    // letters
+    CHECK(msisdnRejected("+23324412345"));  // short international
+    CHECK(msisdnRejected("2332441234567")); // long international
+    CHECK(msisdnRejected("+999244123456")); // wrong country code
 }
 
 DROGON_TEST(PayoutBankAccountTest) {

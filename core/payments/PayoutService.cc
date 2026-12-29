@@ -40,8 +40,8 @@ int64_t nowEpochSeconds() {
         .count();
 }
 
-bool isUniqueViolation(const std::exception& e) {
-    const std::string msg = e.what();
+bool isUniqueViolation(const drogon::orm::DrogonDbException& e) {
+    const std::string msg = e.base().what();
     return msg.find("duplicate key") != std::string::npos ||
            msg.find("unique") != std::string::npos;
 }
@@ -251,8 +251,8 @@ drogon::Task<ResolvedDestination> resolveDestination(
 }
 
 // Most-specific limit row wins (rail-specific before all-rails).
-template <typename DbLike>
-drogon::Task<void> checkLimits(DbLike& db, const std::string& merchantId,
+drogon::Task<void> checkLimits(const drogon::orm::DbClientPtr& db,
+                               const std::string& merchantId,
                                const std::string& railId, const std::string& kind,
                                int64_t amount) {
     auto rows = co_await db->execSqlCoro(
@@ -294,9 +294,8 @@ struct FloatRow {
     int64_t balance = 0;
 };
 
-template <typename DbLike>
-drogon::Task<std::optional<FloatRow>> lockFloatAccount(DbLike& db,
-                                                       const std::string& gatewayId) {
+drogon::Task<std::optional<FloatRow>> lockFloatAccount(
+    const drogon::orm::DbClientPtr& db, const std::string& gatewayId) {
     if (gatewayId.empty()) co_return std::nullopt;
     auto rows = co_await db->execSqlCoro(
         "SELECT id::text AS id, balance_minor FROM safeguarding_account"
@@ -308,8 +307,8 @@ drogon::Task<std::optional<FloatRow>> lockFloatAccount(DbLike& db,
                        rows[0]["balance_minor"].as<int64_t>()};
 }
 
-template <typename DbLike>
-drogon::Task<void> insertPayoutOutbox(DbLike& db, const PayoutRow& txn,
+drogon::Task<void> insertPayoutOutbox(const drogon::orm::DbClientPtr& db,
+                                       const PayoutRow& txn,
                                       const std::string& event_type,
                                       const Json::Value& payload) {
     Json::Value stored = Json::Value(Json::objectValue);
@@ -323,23 +322,25 @@ drogon::Task<void> insertPayoutOutbox(DbLike& db, const PayoutRow& txn,
     for (auto it = payload.begin(); it != payload.end(); ++it) {
         stored[it.name()] = *it;
     }
+    const std::optional<std::string> railIdArg =
+        txn.railId.empty() ? std::optional<std::string>{}
+                           : std::optional<std::string>{txn.railId};
+    const std::string dedupeKey = event_type + ":" + txn.id;
+    const std::string payloadText = stored.toStyledString();
     co_await db->execSqlCoro(
         "INSERT INTO outbox_event (merchant_id, aggregate_id, event_type,"
         " rail_id, external_ref, dedupe_key, payload)"
         " VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb)"
         " ON CONFLICT (dedupe_key) DO NOTHING",
-        txn.merchantId, txn.id, event_type,
-        txn.railId.empty() ? std::optional<std::string>{}
-                           : std::optional<std::string>{txn.railId},
-        txn.externalRef, event_type + ":" + txn.id,
-        stored.toStyledString());
+        txn.merchantId, txn.id, event_type, railIdArg, txn.externalRef,
+        dedupeKey, payloadText);
 }
 
 // Compensating reversal of a payout reserve (FR-5.6). Caller holds the
 // transaction row lock. Restores wallet available (amount+fee), credits the
 // rail float back, returns fee income, refunds the safeguarding float.
-template <typename DbLike>
-drogon::Task<void> reversePayoutEntries(DbLike& db, const PayoutRow& txn,
+drogon::Task<void> reversePayoutEntries(const drogon::orm::DbClientPtr& db,
+                                        const PayoutRow& txn,
                                         const std::string& final_status,
                                         const std::string& failure_code) {
     auto walletRows = co_await db->execSqlCoro(
@@ -352,6 +353,7 @@ drogon::Task<void> reversePayoutEntries(DbLike& db, const PayoutRow& txn,
         txn.amount + txn.fee, txn.walletId);
 
     const std::string base = "payout:" + txn.id;
+    const std::string revRailKey = base + ":rev-rail";
     co_await db->execSqlCoro(
         "INSERT INTO ledger_entry (account_code, merchant_id, wallet_id,"
         " transaction_id, direction, amount_minor, currency, balance_after_minor,"
@@ -359,7 +361,8 @@ drogon::Task<void> reversePayoutEntries(DbLike& db, const PayoutRow& txn,
         " VALUES ('rail_float', $1::uuid, NULL, $2::uuid, 'debit', $3, $4, NULL,"
         " $5, $6)",
         txn.merchantId, txn.id, txn.amount, txn.currency, txn.externalRef,
-        base + ":rev-rail");
+        revRailKey);
+    const std::string revAmountKey = base + ":rev-amount";
     co_await db->execSqlCoro(
         "INSERT INTO ledger_entry (account_code, merchant_id, wallet_id,"
         " transaction_id, direction, amount_minor, currency, balance_after_minor,"
@@ -367,8 +370,10 @@ drogon::Task<void> reversePayoutEntries(DbLike& db, const PayoutRow& txn,
         " VALUES ('customer_wallet', $1::uuid, $2::uuid, $3::uuid, 'credit',"
         " $4, $5, $6, $7, $8)",
         txn.merchantId, txn.walletId, txn.id, txn.amount, txn.currency,
-        available_before + txn.amount, txn.externalRef, base + ":rev-amount");
+        available_before + txn.amount, txn.externalRef, revAmountKey);
     if (txn.fee > 0) {
+        const std::string revFeeIncomeKey = base + ":rev-fee-income";
+        const std::string revFeeKey = base + ":rev-fee";
         co_await db->execSqlCoro(
             "INSERT INTO ledger_entry (account_code, merchant_id, wallet_id,"
             " transaction_id, direction, amount_minor, currency,"
@@ -376,7 +381,7 @@ drogon::Task<void> reversePayoutEntries(DbLike& db, const PayoutRow& txn,
             " VALUES ('fee_income', $1::uuid, NULL, $2::uuid, 'debit', $3, $4,"
             " NULL, $5, $6)",
             txn.merchantId, txn.id, txn.fee, txn.currency, txn.externalRef,
-            base + ":rev-fee-income");
+            revFeeIncomeKey);
         co_await db->execSqlCoro(
             "INSERT INTO ledger_entry (account_code, merchant_id, wallet_id,"
             " transaction_id, direction, amount_minor, currency,"
@@ -385,7 +390,7 @@ drogon::Task<void> reversePayoutEntries(DbLike& db, const PayoutRow& txn,
             " $4, $5, $6, $7, $8)",
             txn.merchantId, txn.walletId, txn.id, txn.fee, txn.currency,
             available_before + txn.amount + txn.fee, txn.externalRef,
-            base + ":rev-fee");
+            revFeeKey);
     }
     if (auto floatRow = co_await lockFloatAccount(db, txn.railId)) {
         co_await db->execSqlCoro(
@@ -405,8 +410,8 @@ drogon::Task<void> reversePayoutEntries(DbLike& db, const PayoutRow& txn,
                                 payload);
 }
 
-template <typename DbLike>
-drogon::Task<void> finalizePayoutSuccess(DbLike& db, const PayoutRow& txn) {
+drogon::Task<void> finalizePayoutSuccess(const drogon::orm::DbClientPtr& db,
+                                         const PayoutRow& txn) {
     co_await db->execSqlCoro(
         "UPDATE \"transaction\" SET status = 'succeeded', updated_at = now()"
         " WHERE id = $1::uuid",
@@ -484,7 +489,17 @@ drogon::Task<CreatePayoutResult> createPayout(const auth::IdentityCtx& ctx,
         transfer.currency = req.currency;
         transfer.reference = req.description;
         auto tres = co_await ledger::transferInternal(ctx, std::move(transfer));
+        bool internalReplayRace = false;  // handler sets it; lookup runs after
         try {
+            const std::string senderWalletId = fieldStr(senderWallet[0]["id"]);
+            const std::optional<std::string> beneficiaryIdArg =
+                dest.beneficiaryId.empty()
+                    ? std::optional<std::string>{}
+                    : std::optional<std::string>{dest.beneficiaryId};
+            const std::optional<std::string> payoutBatchIdArg =
+                req.payout_batch_id.empty()
+                    ? std::optional<std::string>{}
+                    : std::optional<std::string>{req.payout_batch_id};
             auto inserted = co_await db->execSqlCoro(
                 std::string("INSERT INTO \"transaction\" (merchant_id, wallet_id,"
                             " type, status, amount_minor, fee_minor, currency,"
@@ -497,20 +512,19 @@ drogon::Task<CreatePayoutResult> createPayout(const auth::IdentityCtx& ctx,
                             " $10, $11, $12::uuid, $13::uuid)"
                             " RETURNING ") +
                     kPayoutCols,
-                merchantId, fieldStr(senderWallet[0]["id"]), req.amount_minor,
-                req.currency, req.idempotency_key, requestHash, dest.ref,
+                merchantId, senderWalletId, req.amount_minor, req.currency,
+                req.idempotency_key, requestHash, dest.ref,
                 dest.receiverMerchantId, tres.transactionId, dest.ref, dest.name,
-                dest.beneficiaryId.empty() ? std::optional<std::string>{}
-                                           : std::optional<std::string>{dest.beneficiaryId},
-                req.payout_batch_id.empty()
-                    ? std::optional<std::string>{}
-                    : std::optional<std::string>{req.payout_batch_id});
+                beneficiaryIdArg, payoutBatchIdArg);
             CreatePayoutResult out;
             out.payout = payoutToJson(inserted[0]);
             out.replayed = tres.replayed;
             co_return out;
         } catch (const drogon::orm::DrogonDbException& e) {
             if (!isUniqueViolation(e)) throw;
+            internalReplayRace = true;  // no awaiting inside the handler
+        }
+        if (internalReplayRace) {
             auto rows = co_await db->execSqlCoro(
                 std::string("SELECT ") + kPayoutCols +
                     " FROM \"transaction\""
@@ -542,6 +556,7 @@ drogon::Task<CreatePayoutResult> createPayout(const auth::IdentityCtx& ctx,
     const std::string intendedId = intended.id;
     const int64_t fee = computeFeeMinor(req.amount_minor, intended.fee_bps);
 
+    bool payoutReplayRace = false;  // handler sets it; lookup runs after
     auto tx = co_await db->newTransactionCoro();
     try {
         auto walletRows = co_await tx->execSqlCoro(
@@ -549,7 +564,7 @@ drogon::Task<CreatePayoutResult> createPayout(const auth::IdentityCtx& ctx,
             " WHERE merchant_id = $1::uuid AND currency = $2 FOR UPDATE",
             merchantId, req.currency);
         if (walletRows.empty()) {
-            tx->rollback();
+            if (tx) tx->rollback();
             throw ApiError::notFound("wallet_not_found",
                                      "No wallet for this merchant/currency");
         }
@@ -563,7 +578,7 @@ drogon::Task<CreatePayoutResult> createPayout(const auth::IdentityCtx& ctx,
             merchantId, req.idempotency_key);
         if (!existing.empty()) {
             if (optStr(existing[0]["request_hash"]) != requestHash) {
-                tx->rollback();
+                if (tx) tx->rollback();
                 throw ApiError::conflict(
                     "idempotency_conflict",
                     "Idempotency key already used with a different payload");
@@ -571,7 +586,7 @@ drogon::Task<CreatePayoutResult> createPayout(const auth::IdentityCtx& ctx,
             CreatePayoutResult replay;
             replay.payout = payoutToJson(existing[0]);
             replay.replayed = true;
-            tx->rollback();
+            if (tx) tx->rollback();
             co_return replay;
         }
 
@@ -580,17 +595,25 @@ drogon::Task<CreatePayoutResult> createPayout(const auth::IdentityCtx& ctx,
 
         auto floatRow = co_await lockFloatAccount(tx, intendedId);
         if (floatRow && floatRow->balance < req.amount_minor) {
-            tx->rollback();
+            if (tx) tx->rollback();
             throw ApiError::unavailable(
                 "float_low",
                 "Rail float for " + intendedId + " is below the payout amount");
         }
         if (available < req.amount_minor + fee) {
-            tx->rollback();
+            if (tx) tx->rollback();
             throw ApiError::conflict("insufficient_funds",
                                      "Wallet balance is insufficient");
         }
 
+        const std::optional<std::string> beneficiaryIdArg =
+            dest.beneficiaryId.empty()
+                ? std::optional<std::string>{}
+                : std::optional<std::string>{dest.beneficiaryId};
+        const std::optional<std::string> payoutBatchIdArg =
+            req.payout_batch_id.empty()
+                ? std::optional<std::string>{}
+                : std::optional<std::string>{req.payout_batch_id};
         auto inserted = co_await tx->execSqlCoro(
             std::string("INSERT INTO \"transaction\" (merchant_id, wallet_id,"
                         " type, status, amount_minor, fee_minor, currency,"
@@ -605,13 +628,8 @@ drogon::Task<CreatePayoutResult> createPayout(const auth::IdentityCtx& ctx,
                 kPayoutCols,
             merchantId, walletId, req.amount_minor, fee, req.currency, intendedId,
             req.idempotency_key, requestHash, dest.ref, dest.type, dest.ref,
-            dest.network, dest.bankCode, dest.name,
-            dest.beneficiaryId.empty()
-                ? std::optional<std::string>{}
-                : std::optional<std::string>{dest.beneficiaryId},
-            req.payout_batch_id.empty()
-                ? std::optional<std::string>{}
-                : std::optional<std::string>{req.payout_batch_id});
+            dest.network, dest.bankCode, dest.name, beneficiaryIdArg,
+            payoutBatchIdArg);
         const std::string txnId = fieldStr(inserted[0]["id"]);
 
         co_await tx->execSqlCoro(
@@ -626,6 +644,9 @@ drogon::Task<CreatePayoutResult> createPayout(const auth::IdentityCtx& ctx,
         }
         const int64_t balance_after = available - req.amount_minor - fee;
         const std::string base = "payout:" + txnId;
+        const std::string reserveDebitKey = base + ":reserve-debit";
+        const std::string reserveRailKey = base + ":reserve-rail";
+        const std::string reserveFeeKey = base + ":reserve-fee";
         co_await tx->execSqlCoro(
             "INSERT INTO ledger_entry (account_code, merchant_id, wallet_id,"
             " transaction_id, direction, amount_minor, currency,"
@@ -633,7 +654,7 @@ drogon::Task<CreatePayoutResult> createPayout(const auth::IdentityCtx& ctx,
             " VALUES ('customer_wallet', $1::uuid, $2::uuid, $3::uuid, 'debit',"
             " $4, $5, $6, $7, $8)",
             merchantId, walletId, txnId, req.amount_minor + fee, req.currency,
-            balance_after, dest.ref, base + ":reserve-debit");
+            balance_after, dest.ref, reserveDebitKey);
         co_await tx->execSqlCoro(
             "INSERT INTO ledger_entry (account_code, merchant_id, wallet_id,"
             " transaction_id, direction, amount_minor, currency,"
@@ -641,7 +662,7 @@ drogon::Task<CreatePayoutResult> createPayout(const auth::IdentityCtx& ctx,
             " VALUES ('rail_float', $1::uuid, NULL, $2::uuid, 'credit', $3, $4,"
             " NULL, $5, $6)",
             merchantId, txnId, req.amount_minor, req.currency, dest.ref,
-            base + ":reserve-rail");
+            reserveRailKey);
         if (fee > 0) {
             co_await tx->execSqlCoro(
                 "INSERT INTO ledger_entry (account_code, merchant_id, wallet_id,"
@@ -650,9 +671,10 @@ drogon::Task<CreatePayoutResult> createPayout(const auth::IdentityCtx& ctx,
                 " VALUES ('fee_income', $1::uuid, NULL, $2::uuid, 'credit', $3,"
                 " $4, NULL, $5, $6)",
                 merchantId, txnId, fee, req.currency, dest.ref,
-                base + ":reserve-fee");
+                reserveFeeKey);
         }
-        if (!(co_await db::CommitTransaction{tx})) {
+        db::CommitTransaction committer{std::move(tx)};
+        if (!(co_await committer)) {
             throw ApiError::unavailable("payout_unavailable",
                                         "Payout could not be reserved");
         }
@@ -662,12 +684,15 @@ drogon::Task<CreatePayoutResult> createPayout(const auth::IdentityCtx& ctx,
     } catch (const ApiError&) {
         throw;
     } catch (const drogon::orm::DrogonDbException& e) {
-        tx->rollback();
+        if (tx) tx->rollback();
         if (!isUniqueViolation(e)) {
-            LOG_ERROR << "createPayout failed: " << e.what();
+            LOG_ERROR << "createPayout failed: " << e.base().what();
             throw ApiError::unavailable("payout_unavailable",
                                         "Payout service unavailable");
         }
+        payoutReplayRace = true;  // no awaiting inside the handler
+    }
+    if (payoutReplayRace) {
         auto rows = co_await db->execSqlCoro(
             std::string("SELECT ") + kPayoutCols +
                 ", request_hash FROM \"transaction\""
@@ -757,12 +782,14 @@ drogon::Task<Json::Value> getPayout(const auth::IdentityCtx& ctx,
     }
     auto db = requireDb();
     try {
+        const std::string scope =
+            ctx.isMerchant() ? ctx.merchantId : std::string{};
         auto rows = co_await db->execSqlCoro(
             std::string("SELECT ") + kPayoutCols +
                 " FROM \"transaction\""
                 " WHERE id = $1::uuid AND type = 'payout'"
                 " AND ($2 = '' OR merchant_id = $2::uuid)",
-            payout_id, ctx.isMerchant() ? ctx.merchantId : std::string{});
+            payout_id, scope);
         if (rows.empty()) {
             throw ApiError::notFound("payout_not_found", "Payout not found");
         }
@@ -798,7 +825,7 @@ drogon::Task<Json::Value> listPayouts(const auth::IdentityCtx& ctx,
                 " AND ($4 = '' OR (created_at, id) < ($4::timestamptz, $5::uuid))"
                 " ORDER BY created_at DESC, id DESC LIMIT $6",
             merchantScope, status, payout_batch_id, cursor_ts, cursor_id,
-            limit + 1);
+            static_cast<int64_t>(limit + 1));
         Json::Value items(Json::arrayValue);
         const bool hasMore = static_cast<int>(rows.size()) > limit;
         const int take = hasMore ? limit : static_cast<int>(rows.size());
@@ -835,7 +862,7 @@ drogon::Task<int64_t> processPendingPayouts(int limit) {
             " FROM \"transaction\""
             " WHERE type = 'payout' AND status = 'pending'"
             " ORDER BY created_at ASC LIMIT $1",
-        limit);
+        static_cast<int64_t>(limit));
     for (const auto& row : pending) {
         const std::string txnId = fieldStr(row["id"]);
         auto claimed = co_await db->execSqlCoro(
@@ -864,16 +891,38 @@ drogon::Task<int64_t> processPendingPayouts(int limit) {
                 : gateway::GatewayCapability::PayoutToBank;
 
         gateway::PayoutResult gres;
+        bool dispatchThrew = false;
+        bool dispatchRetryable = false;
+        bool dispatchUnknownError = false;
+        std::string dispatchErrorCode;
         try {
             gres = co_await gateway::defaultRouter().executePayout(
                 greq, capability, txn.railId);
         } catch (const gateway::GatewayError& e) {
-            if (e.retryable() && txn.payoutAttempts < 5) {
+            // Record only: handling awaits, which is ill-formed in handlers.
+            dispatchThrew = true;
+            dispatchRetryable = e.retryable();
+            dispatchErrorCode = e.code();
+        } catch (const std::exception& e) {
+            LOG_ERROR << "processPendingPayouts dispatch failed for " << txnId
+                      << ": " << e.what();
+            dispatchThrew = true;
+            dispatchUnknownError = true;
+        }
+        if (dispatchThrew) {
+            if (dispatchRetryable && txn.payoutAttempts < 5) {
                 co_await db->execSqlCoro(
                     "UPDATE \"transaction\" SET status = 'pending',"
                     " failure_code = $1, updated_at = now()"
                     " WHERE id = $2::uuid AND status = 'processing'",
-                    e.code(), txnId);
+                    dispatchErrorCode, txnId);
+                continue;
+            }
+            if (dispatchUnknownError) {
+                co_await db->execSqlCoro(
+                    "UPDATE \"transaction\" SET status = 'pending', updated_at = now()"
+                    " WHERE id = $1::uuid AND status = 'processing'",
+                    txnId);
                 continue;
             }
             auto tx = co_await db->newTransactionCoro();
@@ -883,20 +932,14 @@ drogon::Task<int64_t> processPendingPayouts(int limit) {
                 txnId);
             if (!locked.empty() &&
                 fieldStr(locked[0]["status"]) == "processing") {
-                co_await reversePayoutEntries(tx, payoutFromRow(locked[0]),
-                                              "failed", e.code());
-                if (co_await db::CommitTransaction{tx}) ++progressed;
+                const PayoutRow claimedTxn = payoutFromRow(locked[0]);
+                co_await reversePayoutEntries(tx, claimedTxn, "failed",
+                                              dispatchErrorCode);
+                db::CommitTransaction committer{std::move(tx)};
+                if (co_await committer) ++progressed;
             } else {
-                tx->rollback();
+                if (tx) tx->rollback();
             }
-            continue;
-        } catch (const std::exception& e) {
-            LOG_ERROR << "processPendingPayouts dispatch failed for " << txnId
-                      << ": " << e.what();
-            co_await db->execSqlCoro(
-                "UPDATE \"transaction\" SET status = 'pending', updated_at = now()"
-                " WHERE id = $1::uuid AND status = 'processing'",
-                txnId);
             continue;
         }
 
@@ -907,7 +950,7 @@ drogon::Task<int64_t> processPendingPayouts(int limit) {
                 " FROM \"transaction\" WHERE id = $1::uuid FOR UPDATE",
             txnId);
         if (locked.empty() || fieldStr(locked[0]["status"]) != "processing") {
-            tx->rollback();
+            if (tx) tx->rollback();
             continue;
         }
         PayoutRow lockedTxn = payoutFromRow(locked[0]);
@@ -929,7 +972,8 @@ drogon::Task<int64_t> processPendingPayouts(int limit) {
                 co_await finalizePayoutSuccess(tx, lockedTxn);
             }
         }
-        if (co_await db::CommitTransaction{tx}) ++progressed;
+        db::CommitTransaction committer{std::move(tx)};
+        if (co_await committer) ++progressed;
     }
 
     // 2) Poll processing payouts whose last touch was >= 60s ago.
@@ -940,7 +984,7 @@ drogon::Task<int64_t> processPendingPayouts(int limit) {
             " AND rail_id IS NOT NULL AND external_ref IS NOT NULL"
             " AND updated_at < now() - interval '60 seconds'"
             " ORDER BY updated_at ASC LIMIT $1",
-        limit);
+        static_cast<int64_t>(limit));
     for (const auto& row : processing) {
         const std::string txnId = fieldStr(row["id"]);
         const std::string railId = optStr(row["rail_id"]);
@@ -960,7 +1004,7 @@ drogon::Task<int64_t> processPendingPayouts(int limit) {
                 " FROM \"transaction\" WHERE id = $1::uuid FOR UPDATE",
             txnId);
         if (locked.empty() || fieldStr(locked[0]["status"]) != "processing") {
-            tx->rollback();
+            if (tx) tx->rollback();
             continue;
         }
         const PayoutRow lockedTxn = payoutFromRow(locked[0]);
@@ -974,7 +1018,8 @@ drogon::Task<int64_t> processPendingPayouts(int limit) {
                 "UPDATE \"transaction\" SET updated_at = now() WHERE id = $1::uuid",
                 txnId);
         }
-        if (co_await db::CommitTransaction{tx}) ++progressed;
+        db::CommitTransaction committer{std::move(tx)};
+        if (co_await committer) ++progressed;
     }
     co_return progressed;
 }
@@ -998,7 +1043,7 @@ drogon::Task<WebhookApplyResult> applyPayoutWebhook(
                 " ORDER BY (external_ref = $2) DESC LIMIT 1 FOR UPDATE",
             gateway_id, parsed.external_ref);
         if (rows.empty()) {
-            tx->rollback();
+            if (tx) tx->rollback();
             result.reason = "transaction_not_found";
             co_return result;
         }
@@ -1010,7 +1055,8 @@ drogon::Task<WebhookApplyResult> applyPayoutWebhook(
         if (parsed.status_hint == gateway::CanonicalStatus::Success) {
             if (active) {
                 co_await finalizePayoutSuccess(tx, txn);
-                if (!(co_await db::CommitTransaction{tx})) {
+                db::CommitTransaction committer{std::move(tx)};
+                if (!(co_await committer)) {
                     throw ApiError::unavailable("webhook_unavailable",
                                                 "Payout outcome could not be applied");
                 }
@@ -1019,7 +1065,7 @@ drogon::Task<WebhookApplyResult> applyPayoutWebhook(
                 result.reason = "finalized";
                 co_return result;
             }
-            tx->rollback();
+            if (tx) tx->rollback();
             result.duplicate = txn.status == "succeeded";
             result.reason = "terminal_state";
             co_return result;
@@ -1031,7 +1077,8 @@ drogon::Task<WebhookApplyResult> applyPayoutWebhook(
                     txn.externalRef.empty() ? "failed" : "reversed";
                 co_await reversePayoutEntries(tx, txn, final_status,
                                               "provider_failed");
-                if (!(co_await db::CommitTransaction{tx})) {
+                db::CommitTransaction committer{std::move(tx)};
+                if (!(co_await committer)) {
                     throw ApiError::unavailable("webhook_unavailable",
                                                 "Payout outcome could not be applied");
                 }
@@ -1040,7 +1087,7 @@ drogon::Task<WebhookApplyResult> applyPayoutWebhook(
                 result.reason = "reversed";
                 co_return result;
             }
-            tx->rollback();
+            if (tx) tx->rollback();
             result.duplicate = txn.status == "succeeded" ||
                                txn.status == "failed" ||
                                txn.status == "reversed";
@@ -1048,13 +1095,13 @@ drogon::Task<WebhookApplyResult> applyPayoutWebhook(
             co_return result;
         }
 
-        tx->rollback();
+        if (tx) tx->rollback();
         result.reason = "no_action_for_hint";
         co_return result;
     } catch (const ApiError&) {
         throw;
     } catch (const std::exception& e) {
-        tx->rollback();
+        if (tx) tx->rollback();
         LOG_ERROR << "applyPayoutWebhook failed: " << e.what();
         throw ApiError::unavailable("webhook_unavailable",
                                     "Webhook processing unavailable");
@@ -1076,14 +1123,16 @@ drogon::Task<int64_t> checkRailFloatAlerts() {
         payload["bankRef"] = fieldStr(row["bank_ref"]);
         payload["balanceMinor"] = row["balance_minor"].as<int64_t>();
         payload["thresholdMinor"] = row["threshold_minor"].as<int64_t>();
+        const std::string bankRef = fieldStr(row["bank_ref"]);
+        const std::string dedupeKey =
+            "rail_float_low:" + account_id + ":" + std::to_string(day);
+        const std::string payloadText = payload.toStyledString();
         auto inserted = co_await db->execSqlCoro(
             "INSERT INTO outbox_event (merchant_id, aggregate_type,"
             " aggregate_id, event_type, external_ref, dedupe_key, payload)"
             " VALUES (NULL, 'safeguarding_account', $1::uuid, 'rail_float_low',"
             " $2, $3, $4::jsonb) ON CONFLICT (dedupe_key) DO NOTHING",
-            account_id, fieldStr(row["bank_ref"]),
-            "rail_float_low:" + account_id + ":" + std::to_string(day),
-            payload.toStyledString());
+            account_id, bankRef, dedupeKey, payloadText);
         if (inserted.affectedRows() == 1) {
             ++alerted;
             LOG_WARN << "Rail float low: " << fieldStr(row["bank_ref"])

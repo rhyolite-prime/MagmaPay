@@ -14,14 +14,13 @@ include(CheckIncludeFileCXX)
 check_include_file_cxx(any HAS_ANY)
 check_include_file_cxx(string_view HAS_STRING_VIEW)
 check_include_file_cxx(coroutine HAS_COROUTINE)
-if (NOT "${CMAKE_CXX_STANDARD}" STREQUAL "")
-    # Do nothing
-elseif (HAS_ANY AND HAS_STRING_VIEW AND HAS_COROUTINE)
+# Drogon's coroutine API (drogon::Task/co_await) needs C++20 std::coroutine.
+# Do NOT probe-select the standard: <coroutine> fails its feature test under
+# the compiler-default gnu++17 mode, silently downgrading to C++17 and
+# breaking every TU that includes drogon coroutine headers. Default to
+# C++20 explicitly unless the user picked a standard.
+if ("${CMAKE_CXX_STANDARD}" STREQUAL "")
     set(CMAKE_CXX_STANDARD 20)
-elseif (HAS_ANY AND HAS_STRING_VIEW)
-    set(CMAKE_CXX_STANDARD 17)
-else ()
-    set(CMAKE_CXX_STANDARD 14)
 endif ()
 
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -49,6 +48,7 @@ if (CMAKE_CXX_STANDARD LESS 17)
     message(FATAL_ERROR "c++17 or higher is required")
 elseif (CMAKE_CXX_STANDARD LESS 20)
     message(STATUS "use c++17")
+    add_compile_options(-fcoroutines)
 else ()
     message(STATUS "use c++20")
 endif ()
@@ -64,6 +64,9 @@ aux_source_directory(gateways GATEWAY_SRC)
 aux_source_directory(gateways/registry GATEWAY_REGISTRY_SRC)
 aux_source_directory(gateways/mtn MTN_GATEWAY_SRC)
 aux_source_directory(gateways/mock MOCK_GATEWAY_SRC)
+aux_source_directory(gateways/paystack PAYSTACK_GATEWAY_SRC)
+aux_source_directory(gateways/flutterwave FLUTTERWAVE_GATEWAY_SRC)
+aux_source_directory(gateways/hubtel HUBTEL_GATEWAY_SRC)
 aux_source_directory(core/auth AUTH_SRC)
 aux_source_directory(core/http HTTP_CORE_SRC)
 aux_source_directory(core/merchants MERCHANT_SRC)
@@ -103,6 +106,9 @@ target_sources(${PROJECT_NAME}
                ${LEDGER_SRC}
                ${MTN_GATEWAY_SRC}
                ${MOCK_GATEWAY_SRC}
+               ${PAYSTACK_GATEWAY_SRC}
+               ${FLUTTERWAVE_GATEWAY_SRC}
+               ${HUBTEL_GATEWAY_SRC}
                ${PAYMENT_SRC})
 # ##############################################################################
 # uncomment the following line for dynamically loading views

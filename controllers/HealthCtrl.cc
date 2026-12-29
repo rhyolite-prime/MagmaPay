@@ -23,9 +23,18 @@ Json::Value HealthCtrl::baseHealthJson() {
     return body;
 }
 
+namespace {
+drogon::HttpResponsePtr jsonResp(Json::Value body,
+                                 drogon::HttpStatusCode status = drogon::k200OK) {
+    auto resp = drogon::HttpResponse::newHttpJsonResponse(std::move(body));
+    resp->setStatusCode(status);
+    return resp;
+}
+}  // namespace
+
 drogon::Task<drogon::HttpResponsePtr> HealthCtrl::health(
     drogon::HttpRequestPtr /*req*/) {
-    co_return drogon::HttpResponse::newJsonResponse(baseHealthJson());
+    co_return jsonResp(baseHealthJson());
 }
 
 drogon::Task<drogon::HttpResponsePtr> HealthCtrl::ready(
@@ -35,8 +44,7 @@ drogon::Task<drogon::HttpResponsePtr> HealthCtrl::ready(
     if (!db) {
         body["status"] = "not_ready";
         body["checks"]["database"] = "not_configured";
-        co_return drogon::HttpResponse::newJsonResponse(
-            body, drogon::k503ServiceUnavailable);
+        co_return jsonResp(body, drogon::k503ServiceUnavailable);
     }
     try {
         co_await db->execSqlCoro("SELECT 1");
@@ -44,13 +52,12 @@ drogon::Task<drogon::HttpResponsePtr> HealthCtrl::ready(
         // Redis is configured in config.json and connected by Drogon at
         // startup; a live ping is added with the Phase 1 cache usage.
         body["checks"]["redis"] = "configured";
-        co_return drogon::HttpResponse::newJsonResponse(body);
+        co_return jsonResp(body);
     } catch (const std::exception& e) {
         LOG_ERROR << "readiness database check failed: " << e.what();
         body["status"] = "not_ready";
         body["checks"]["database"] = "down";
-        co_return drogon::HttpResponse::newJsonResponse(
-            body, drogon::k503ServiceUnavailable);
+        co_return jsonResp(body, drogon::k503ServiceUnavailable);
     }
 }
 

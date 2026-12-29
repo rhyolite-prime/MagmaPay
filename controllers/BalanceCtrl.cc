@@ -14,8 +14,9 @@ drogon::Task<drogon::HttpResponsePtr> BalanceCtrl::getBalances(
         if (ctx.subjectId.empty()) {
             throw ApiError::unauthorized("unauthorized", "Authentication required");
         }
+        const std::string merchantId = req->getParameter("merchant_id");
         co_return api::successResponse(
-            co_await ledger::walletBalances(ctx, req->getParameter("merchant_id")));
+            co_await ledger::walletBalances(ctx, merchantId));
     } catch (const ApiError& e) {
         co_return api::errorResponse(e);
     } catch (const std::exception& e) {

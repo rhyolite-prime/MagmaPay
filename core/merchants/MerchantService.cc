@@ -22,8 +22,8 @@ std::string normalizeLower(std::string s, bool stripSpaces) {
     return out;
 }
 
-bool isUniqueViolation(const std::exception& e) {
-    const std::string msg = e.what();
+bool isUniqueViolation(const drogon::orm::DrogonDbException& e) {
+    const std::string msg = e.base().what();
     return msg.find("duplicate key") != std::string::npos ||
            msg.find("unique") != std::string::npos;
 }
@@ -115,7 +115,8 @@ drogon::Task<CreateMerchantResult> createMerchant(CreateMerchantRequest req) {
             "INSERT INTO merchant_user (merchant_id, email, role, status, password_hash)"
             " VALUES ($1::uuid, $2, 'admin', 'active', $3)",
             merchantId, req.adminEmail, passwordHash);
-        if (!(co_await db::CommitTransaction{tx})) {
+        db::CommitTransaction committer{std::move(tx)};
+        if (!(co_await committer)) {
             throw ApiError::unavailable("merchant_unavailable",
                                         "Merchant creation could not commit");
         }
@@ -123,13 +124,13 @@ drogon::Task<CreateMerchantResult> createMerchant(CreateMerchantRequest req) {
     } catch (const ApiError&) {
         throw;
     } catch (const drogon::orm::DrogonDbException& e) {
-        tx->rollback();
+        if (tx) tx->rollback();
         if (isUniqueViolation(e)) {
             throw ApiError::conflict(
                 "merchant_exists",
                 "A merchant with this code or admin email already exists");
         }
-        LOG_ERROR << "createMerchant failed: " << e.what();
+        LOG_ERROR << "createMerchant failed: " << e.base().what();
         throw ApiError::unavailable("merchant_unavailable",
                                     "Merchant service unavailable");
     }
@@ -166,7 +167,7 @@ drogon::Task<Json::Value> listMerchants(int limit, const std::string& cursorTs,
                 " FROM merchant"
                 " WHERE ($1 = '' OR (created_at, id) < ($1::timestamptz, $2::uuid))"
                 " ORDER BY created_at DESC, id DESC LIMIT $3",
-            cursorTs, cursorId, limit + 1);
+            cursorTs, cursorId, static_cast<int64_t>(limit + 1));
         Json::Value items(Json::arrayValue);
         const bool hasMore = static_cast<int>(rows.size()) > limit;
         const int take = hasMore ? limit : static_cast<int>(rows.size());
@@ -322,12 +323,12 @@ drogon::Task<Json::Value> upsertMerchantLimit(const std::string& merchantId,
     } catch (const ApiError&) {
         throw;
     } catch (const drogon::orm::DrogonDbException& e) {
-        const std::string msg = e.what();
+        const std::string msg = e.base().what();
         if (msg.find("foreign key") != std::string::npos) {
             throw ApiError::badRequest("invalid_rail",
                                        "Unknown railId or merchantId");
         }
-        LOG_ERROR << "upsertMerchantLimit failed: " << e.what();
+        LOG_ERROR << "upsertMerchantLimit failed: " << e.base().what();
         throw ApiError::unavailable("merchant_unavailable",
                                     "Merchant service unavailable");
     }

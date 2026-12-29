@@ -94,10 +94,10 @@ drogon::Task<http::ProviderResponse> HubtelAdapter::call(
                                   cfg_.credential_ref + ".client_id)");
     requireSecret(client_secret_, "Hubtel client_secret");
     requireSecret(merchant_account_, "Hubtel merchant account (account_id)");
-    co_return co_await http::callJson(
-        cfg_, method, path, body,
-        {{"Authorization", basicAuthFor(client_id_, client_secret_)},
-         {"Accept", "application/json"}});
+    const std::vector<std::pair<std::string, std::string>> headers{
+        {"Authorization", basicAuthFor(client_id_, client_secret_)},
+        {"Accept", "application/json"}};
+    co_return co_await http::callJson(cfg_, method, path, body, headers);
 }
 
 namespace {

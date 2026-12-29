@@ -47,12 +47,13 @@ drogon::Task<std::string> MtnMoMoAdapter::accessToken() {
         }
     }
     Json::Value empty_body(Json::nullValue);
-    auto resp = co_await http::callJson(
-        cfg_, "POST", kTokenPath, &empty_body,
-        {{"Ocp-Apim-Subscription-Key", subscription_key_},
-         {"Authorization",
-          "Basic " + crypto::base64Encode(api_user_id_ + ":" + api_key_)},
-         {"Accept", "application/json"}});
+    const std::vector<std::pair<std::string, std::string>> headers{
+        {"Ocp-Apim-Subscription-Key", subscription_key_},
+        {"Authorization",
+         "Basic " + crypto::base64Encode(api_user_id_ + ":" + api_key_)},
+        {"Accept", "application/json"}};
+    auto resp = co_await http::callJson(cfg_, "POST", kTokenPath, &empty_body,
+                                        headers);
     if (resp.status < 200 || resp.status >= 300) {
         http::throwForStatus(cfg_.id, resp, "MTN token fetch");
     }

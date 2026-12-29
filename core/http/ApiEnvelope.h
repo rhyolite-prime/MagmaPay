@@ -14,7 +14,8 @@ inline drogon::HttpResponsePtr successResponse(Json::Value data,
     body["data"] = std::move(data);
     body["error"] = Json::nullValue;
     body["meta"] = Json::Value(Json::objectValue);
-    auto resp = drogon::HttpResponse::newJsonResponse(body, status);
+    auto resp = drogon::HttpResponse::newHttpJsonResponse(body);
+    resp->setStatusCode(status);
     resp->addHeader("Cache-Control", "no-store");
     return resp;
 }
@@ -27,7 +28,8 @@ inline drogon::HttpResponsePtr errorResponse(const ApiError& err) {
     body["data"] = Json::nullValue;
     body["error"] = error;
     body["meta"] = Json::Value(Json::objectValue);
-    auto resp = drogon::HttpResponse::newJsonResponse(body, err.status);
+    auto resp = drogon::HttpResponse::newHttpJsonResponse(body);
+    resp->setStatusCode(err.status);
     resp->addHeader("Cache-Control", "no-store");
     return resp;
 }

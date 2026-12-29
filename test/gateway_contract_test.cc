@@ -181,6 +181,7 @@ DROGON_TEST(GatewayRouterFallbackTest) {
 
     auto cfg_a = baseCfg("t2_mock_a", "mock", 100);
     cfg_a.capabilities = {GatewayCapability::Collect};
+    cfg_a.account_id = "fail_transient";  // mock knob: always fail transiently
     registerConfigured(cfg_a);
     auto cfg_b = baseCfg("t2_mock_b", "mock", 200);
     cfg_b.capabilities = {GatewayCapability::Collect};
@@ -212,8 +213,8 @@ DROGON_TEST(PaystackWebhookTest) {
     const std::string body =
         R"({"event":"charge.success","data":{"reference":"ref-123","status":"success"}})";
     const std::string sig =
-        "47ee4e70234cddf2c69f5cc47cc4bfc1c05b4c2b1ddb2d007c0b62647a87d4e2f38350788"
-        "67d402d366d5a410406e626885757ab152f4538290db9c86752e16";
+        "47ee4e70234cddf2c69f5cc47cc4bfc1c05b4c2b1ddb2d007c0b62647a87d4e2"
+        "f38350788d67d402d366d5a410406e626885757ab152f4538290db9c86752e16";
     WebhookPayload payload;
     payload.raw_body = body;
     payload.signature_header = sig;
@@ -305,7 +306,10 @@ DROGON_TEST(MtnAdapterTest) {
 
     const std::string ref = MtnMoMoAdapter::newReferenceId();
     REQUIRE(ref.size() == 36);
-    CHECK(ref[8] == '-' && ref[13] == '-' && ref[18] == '-' && ref[23] == '-');
+    CHECK(ref[8] == '-');
+    CHECK(ref[13] == '-');
+    CHECK(ref[18] == '-');
+    CHECK(ref[23] == '-');
     CHECK(ref[14] == '4');
     CHECK(std::string("89ab").find(ref[19]) != std::string::npos);
 
