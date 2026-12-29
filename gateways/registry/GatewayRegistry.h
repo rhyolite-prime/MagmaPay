@@ -1,7 +1,10 @@
 #pragma once
 
 #include "GatewayAdapter.h"
+#include <drogon/utils/coroutine.h>
+#include <json/json.h>
 #include <memory>
+#include <mutex>
 #include <shared_mutex>
 #include <string>
 #include <unordered_map>
@@ -9,16 +12,38 @@
 
 namespace magmapay::gateway {
 
+// Per-gateway outcome counters backing FR-1.7 health (in-memory; the DB
+// `health_status` column is the persisted seed/restore point).
+struct GatewayHealthSnapshot {
+    std::string status = "unknown";  // unknown|up|down|degraded|disabled
+    int successes = 0;
+    int failures = 0;
+    int consecutive_failures = 0;
+    std::string last_error;
+    int64_t last_outcome_epoch_s = 0;
+};
+
 // ---------------------------------------------------------------------------
 // Config-driven registry of active gateways (FR-1.1, FR-1.3).
-// Adapters are instantiated from the `gateway` DB table (+ optional YAML
-// overrides). Credentials are referenced, never embedded.
+// Adapters are built by createAdapter() from `gateway` table rows
+// (loadFromDatabase) or a JSON array (loadFromConfig, tests/dev overrides).
+// Credentials are referenced, never embedded.
 // ---------------------------------------------------------------------------
 class GatewayRegistry {
 public:
     static GatewayRegistry& instance();
 
-    // Load all enabled gateways from a JSON config blob (DB-backed in Phase 2).
+    // Factory: config.type -> adapter instance (not yet configured).
+    static std::shared_ptr<GatewayAdapter> createAdapter(const GatewayConfig& cfg);
+
+    // Parse one config object (DB row shape or plain JSON) into GatewayConfig.
+    static GatewayConfig configFromJson(const Json::Value& obj);
+
+    // Load all rows from the `gateway` table. No-op (logged) when no DB
+    // client is configured yet. Unknown types are skipped with a warning.
+    drogon::Task<void> loadFromDatabase();
+
+    // Load from a JSON array string of config objects (dev/test overrides).
     void loadFromConfig(const std::string& json_config);
 
     void registerAdapter(std::shared_ptr<GatewayAdapter> adapter);
@@ -31,11 +56,36 @@ public:
     std::vector<std::shared_ptr<GatewayAdapter>> capableOf(
         GatewayCapability cap, Direction dir = Direction::Both) const;
 
+    // Health bookkeeping (FR-1.7): adapters/router record every outcome.
+    void recordOutcome(const std::string& id, bool success,
+                       const std::string& error = "");
+    GatewayHealthSnapshot healthOf(const std::string& id) const;
+
+    // Registry snapshot for admin endpoints (FR-1.6/1.7). Never includes
+    // secrets or credential material — config references only.
+    Json::Value snapshotJson() const;
+
 private:
     GatewayRegistry() = default;
+
+    struct HealthState {
+        int successes = 0;
+        int failures = 0;
+        int consecutive_failures = 0;
+        std::string last_error;
+        int64_t last_outcome_epoch_s = 0;
+        std::string stored_status = "unknown";  // last DB health_status
+    };
+
+    GatewayHealthSnapshot healthLocked(const std::string& id,
+                                       const HealthState& st,
+                                       bool enabled) const;
+
     mutable std::shared_mutex mtx_;
     std::unordered_map<std::string, std::shared_ptr<GatewayAdapter>> adapters_;
     std::unordered_map<std::string, bool> enabled_;
+    mutable std::mutex health_mtx_;
+    std::unordered_map<std::string, HealthState> health_;
 };
 
 }  // namespace magmapay::gateway

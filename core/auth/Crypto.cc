@@ -135,4 +135,35 @@ bool base64UrlDecode(const std::string& input, std::string& out) {
     return true;
 }
 
+std::string base64Encode(const std::string& bytes) {
+    static constexpr char kTable[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    std::size_t i = 0;
+    while (i < bytes.size()) {
+        const std::size_t rem = bytes.size() - i;
+        unsigned char b[3] = {0, 0, 0};
+        for (std::size_t j = 0; j < rem && j < 3; ++j) {
+            b[j] = static_cast<unsigned char>(bytes[i + j]);
+        }
+        out.push_back(kTable[b[0] >> 2]);
+        out.push_back(kTable[((b[0] & 3) << 4) | (b[1] >> 4)]);
+        out.push_back(rem > 1 ? kTable[((b[1] & 15) << 2) | (b[2] >> 6)] : '=');
+        out.push_back(rem > 2 ? kTable[b[2] & 63] : '=');
+        i += 3;
+    }
+    return out;
+}
+
+std::string hmacSha512Hex(const std::string& key, const std::string& data) {
+    unsigned char out[EVP_MAX_MD_SIZE];
+    unsigned int len = 0;
+    if (HMAC(EVP_sha512(), key.data(), static_cast<int>(key.size()),
+             reinterpret_cast<const unsigned char*>(data.data()), data.size(),
+             out, &len) == nullptr) {
+        throw std::runtime_error("HMAC-SHA512 failed");
+    }
+    return toHex(out, len);
+}
+
 }  // namespace magmapay::crypto

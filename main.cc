@@ -1,5 +1,6 @@
 #include <drogon/drogon.h>
 #include "core/auth/AuthService.h"
+#include "gateways/registry/GatewayRegistry.h"
 #include <filesystem>
 #include <iostream>
 
@@ -36,6 +37,12 @@ int main() {
                 LOG_ERROR << "TOTP cleanup failed with unknown error";
             }
         });
+    });
+    // Load the gateway registry from the `gateway` table (Phase 2). Runs
+    // async; until it lands the router simply reports no_route, and
+    // GatewayHealthPlugin sweeps start once adapters register.
+    drogon::async_run([]() -> drogon::Task<void> {
+        co_await magmapay::gateway::GatewayRegistry::instance().loadFromDatabase();
     });
     // Run HTTP framework; this blocks in the internal event loop.
     drogon::app().run();

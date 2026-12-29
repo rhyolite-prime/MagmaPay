@@ -1,12 +1,29 @@
 #include "GatewayAdapter.h"
+#include <cctype>
+#include <cstdlib>
 
 namespace magmapay::gateway {
 
 std::string GatewayAdapter::resolveSecret(const std::string& key) const {
-    // TODO (Phase 2): fetch from Vault / cloud KMS using `key` as the reference.
-    // Never log the resolved secret. Returns empty in this stub.
-    (void)key;
-    return {};
+    std::string envName = "MAGMAPAY_SECRET_";
+    for (unsigned char c : key) {
+        envName.push_back(std::isalnum(c) ? static_cast<char>(std::toupper(c)) : '_');
+    }
+    const char* value = std::getenv(envName.c_str());
+    return value ? std::string(value) : std::string{};
+}
+
+void GatewayAdapter::requireSecret(const std::string& value,
+                                   const std::string& what) const {
+    if (value.empty()) {
+        throw GatewayError("gateway_not_configured",
+                           cfg_.type + ": " + what + " is not configured",
+                           /*retryable=*/true);
+    }
+}
+
+drogon::Task<bool> GatewayAdapter::probeHealth() {
+    co_return !resolveSecret(cfg_.credential_ref).empty();
 }
 
 }  // namespace magmapay::gateway

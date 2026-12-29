@@ -10,8 +10,7 @@ webhooks, reports/statements and ERP exports — behind a merchant portal.
 - Build roadmap: [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)
 - Gateway adapters: [`gateways/README.md`](gateways/README.md)
 
-**Status: Phase 1 (Identity, Tenancy & Ledger Core) implemented** on top of
-Phase 0. Later phases are tracked in the implementation plan. Note: the C++
+**Status: Phase 2 (Gateway Adapter Framework) implemented** on top of Phases 0–1. Later phases are tracked in the implementation plan. Note: the C++
 build is validated by CI/containers — the dev sandbox used for the portal
 build has no Drogon toolchain.
 
@@ -30,7 +29,8 @@ cp .env.example .env            # optional; defaults are fine locally
 docker compose up -d postgres redis pgbouncer
 psql "postgres://magmapay:magmapay@127.0.0.1:5432/magmapay" \
   -v ON_ERROR_STOP=1 -f migrations/001_foundation.sql \
-                    -f migrations/002_identity_totp_ledger.sql
+                    -f migrations/002_identity_totp_ledger.sql \
+                    -f migrations/003_gateway_seeds.sql
 docker compose --profile app up --build   # API :5555, portal :3000
 curl localhost:5555/healthz
 curl localhost:5555/readyz
@@ -76,6 +76,12 @@ Envelope: `{data, error, meta}`; errors carry `{code, message}`.
 | `POST /v1/ledger/reversals` | same | Compensating reversal of a succeeded transfer |
 | `GET /v1/balance` | JWT | Wallet balances (merchant realm: own only) |
 | `GET /v1/transactions` · `GET /v1/transactions/{id}` | JWT | Tenant-scoped, keyset-paginated reads; cross-tenant = 404 |
+| `GET /v1/gateways` · `GET /v1/gateways/{id}` | platform | Gateway registry snapshot w/ capabilities, fees, limits, health (no secrets) — Phase 2 |
+
+Gateway rails (Phase 2): MTN MoMo collection, Paystack, Flutterwave, Hubtel
+and a deterministic mock behind one normalized adapter contract + policy
+router with fallback. Provider HTTP is implemented against documented APIs;
+live sandbox validation is still pending (see `gateways/README.md`).
 
 Dev seeds (local only — rotate/disable anywhere real): platform admin
 `admin@magmapay.local` / `Admin12345!` (migration 002), dev `custom_config.TOTP_KEY`

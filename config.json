@@ -81,6 +81,13 @@
                 "use_local_time": true,
                 "log_index": 0
             }
+        },
+        {
+            "name": "magmapay::GatewayHealthPlugin",
+            "dependencies": [],
+            "config": {
+                "interval_seconds": 60
+            }
         }
     ],
     "custom_config": {

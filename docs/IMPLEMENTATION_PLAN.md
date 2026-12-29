@@ -280,6 +280,22 @@ password-only JWTs are rejected.
 **Goal:** The configuration-driven multi-gateway backbone exists, proven with MTN,
 a mock rail, and completed Paystack/Flutterwave/Hubtel aggregator adapters.
 
+**Status:** implemented in the repo — coroutine `GatewayAdapter` contract +
+`GatewayError` taxonomy, `GatewayRegistry` (factory, DB loader, JSON
+overrides, health counters, snapshot API), `GatewayRouter` (policy ranking +
+retryable fallback), `GatewayHealthPlugin` (60s probes), MTN MoMo Collection
+adapter (OAuth token cache, request-to-pay, status, callback parse), completed
+Paystack/Flutterwave/Hubtel HTTP adapters, deterministic `MockGatewayAdapter`,
+`GET /v1/gateways` admin reads, migration 003 (gateway seeds + `account_id`),
+and contract tests (factory, ranking/limits/health exclusion, fallback,
+webhook HMAC vectors, MTN/Hubtel helpers, secret-free snapshot). Secrets
+resolve from `MAGMAPAY_SECRET_<REF>` env vars behind `resolveSecret`
+(Vault/KMS in Phase 8). Validation: migration 001→003 cycle on real
+PostgreSQL; C++ audit (include/definition checks). **Not yet validated:**
+C++ compile (no Drogon toolchain in sandbox — CI is the gate) and live
+provider sandboxes (no credentials available; per FR-1.11 rails stay
+sandbox-pending until initiate→webhook→status flows are exercised).
+
 **Tasks**
 - Define `GatewayAdapter` normalized contract (§7).
 - `GatewayRegistry` loaded from `gateway` table + YAML overrides (FR-1.1, 1.3).

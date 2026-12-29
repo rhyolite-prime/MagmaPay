@@ -62,6 +62,8 @@ aux_source_directory(workers WORKER_SRC)
 aux_source_directory(integrations INTEGRATION_SRC)
 aux_source_directory(gateways GATEWAY_SRC)
 aux_source_directory(gateways/registry GATEWAY_REGISTRY_SRC)
+aux_source_directory(gateways/mtn MTN_GATEWAY_SRC)
+aux_source_directory(gateways/mock MOCK_GATEWAY_SRC)
 aux_source_directory(core/auth AUTH_SRC)
 aux_source_directory(core/http HTTP_CORE_SRC)
 aux_source_directory(core/merchants MERCHANT_SRC)
@@ -97,7 +99,9 @@ target_sources(${PROJECT_NAME}
                ${AUTH_SRC}
                ${HTTP_CORE_SRC}
                ${MERCHANT_SRC}
-               ${LEDGER_SRC})
+               ${LEDGER_SRC}
+               ${MTN_GATEWAY_SRC}
+               ${MOCK_GATEWAY_SRC})
 # ##############################################################################
 # uncomment the following line for dynamically loading views
 # set_property(TARGET ${PROJECT_NAME} PROPERTY ENABLE_EXPORTS ON)

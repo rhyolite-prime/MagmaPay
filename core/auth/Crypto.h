@@ -21,4 +21,10 @@ bool constantTimeEquals(const std::string& a, const std::string& b);
 std::string base64UrlEncode(const std::string& bytes);
 bool base64UrlDecode(const std::string& input, std::string& out);
 
+// Standard base64 (RFC 4648 §4, with padding) — e.g. HTTP Basic auth.
+std::string base64Encode(const std::string& bytes);
+
+// Hex HMAC-SHA512(key, data) — e.g. Paystack webhook signatures.
+std::string hmacSha512Hex(const std::string& key, const std::string& data);
+
 }  // namespace magmapay::crypto
