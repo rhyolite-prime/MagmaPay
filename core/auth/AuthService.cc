@@ -1,4 +1,5 @@
 #include "AuthService.h"
+#include "../audit/AuditService.h"
 #include <optional>
 #include "Crypto.h"
 #include "PasswordHasher.h"
@@ -447,6 +448,11 @@ drogon::Task<void> changePassword(const IdentityCtx& ctx,
     if (updated.affectedRows() != 1) {
         throw ApiError::unavailable("auth_unavailable",
                                     "Password could not be changed");
+    }
+    {
+        audit::AuditRecord rec = audit::forIdentity(
+            ctx, "auth.password.change", ctx.subjectType, ctx.subjectId);
+        co_await audit::record(db, rec);
     }
 }
 

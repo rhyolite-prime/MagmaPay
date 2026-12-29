@@ -1,6 +1,7 @@
 #include "TeamService.h"
 #include "../auth/Crypto.h"
 #include "../auth/PasswordHasher.h"
+#include "../audit/AuditService.h"
 #include "../http/ServiceError.h"
 #include <drogon/drogon.h>
 
@@ -134,6 +135,16 @@ drogon::Task<Json::Value> createTeamUser(const auth::IdentityCtx& ctx,
         Json::Value user = userToJson(rows[0]);
         if (out.isMember("temporaryPassword"))
             user["temporaryPassword"] = out["temporaryPassword"];
+        {
+            audit::AuditRecord rec = audit::forIdentity(
+                ctx, "team.member.create", "merchant_user",
+                user["id"].asString());
+            Json::Value after = user;
+            after.removeMember("temporaryPassword");  // never audit secrets
+            rec.afterState = after;
+            rec.merchantId = merchantId;
+            co_await audit::record(db, rec);
+        }
         co_return user;
     } catch (const drogon::orm::DrogonDbException& e) {
         if (isUniqueViolation(e)) {
@@ -215,6 +226,14 @@ drogon::Task<Json::Value> updateTeamUser(const auth::IdentityCtx& ctx,
                     " WHERE id = $1::uuid RETURNING ") +
             kUserCols,
         userId, role, status);
+    {
+        audit::AuditRecord rec = audit::forIdentity(
+            ctx, "team.member.update", "merchant_user", userId);
+        rec.beforeState = userToJson(existing[0]);
+        rec.afterState = userToJson(rows[0]);
+        rec.merchantId = merchantId;
+        co_await audit::record(db, rec);
+    }
     co_return userToJson(rows[0]);
 }
 
@@ -246,6 +265,14 @@ drogon::Task<Json::Value> resetTeamUserTotp(const auth::IdentityCtx& ctx,
                     " WHERE id = $1::uuid RETURNING ") +
             kUserCols,
         userId);
+    {
+        audit::AuditRecord rec = audit::forIdentity(
+            ctx, "team.member.totp_reset", "merchant_user", userId);
+        rec.beforeState = userToJson(existing[0]);
+        rec.afterState = userToJson(rows[0]);
+        rec.merchantId = fieldStr(existing[0]["merchant_id"]);
+        co_await audit::record(db, rec);
+    }
     co_return userToJson(rows[0]);
 }
 

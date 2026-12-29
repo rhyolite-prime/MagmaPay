@@ -4,6 +4,8 @@ import {
   KeyRound,
   Landmark,
   LayoutDashboard,
+  PiggyBank,
+  Scale,
   ScrollText,
   Send,
   Settings,
@@ -19,8 +21,8 @@ export interface NavItem {
   badge?: string
 }
 
-// Portal sections (FR-9). System logs stays upcoming: it needs the audit
-// trail landing in Phase 6 (no activity table in migrations 001–005).
+// Portal sections (FR-9). Settlement, reconciliation and system logs
+// landed with Phase 6 (FR-7 / FR-12 / FR-13).
 export function useNav(): NavItem[] {
   return [
     { label: 'Dashboard', to: '/', icon: LayoutDashboard, ready: true },
@@ -28,9 +30,11 @@ export function useNav(): NavItem[] {
     { label: 'Payouts', to: '/payouts', icon: Send, ready: true },
     { label: 'Internal transfers', to: '/transfers', icon: Landmark, ready: true },
     { label: 'Statements & reports', to: '/statements', icon: FileText, ready: true },
+    { label: 'Settlements', to: '/settlements', icon: PiggyBank, ready: true },
+    { label: 'Reconciliation', to: '/reconciliation', icon: Scale, ready: true },
     { label: 'Team & roles', to: '/team', icon: Users, ready: true },
     { label: 'API keys', to: '/api-keys', icon: KeyRound, ready: true },
-    { label: 'System logs', to: '', icon: ScrollText, ready: false, badge: 'Phase 6' },
+    { label: 'System logs', to: '/audit', icon: ScrollText, ready: true },
     { label: 'Settings & security', to: '/settings', icon: Settings, ready: true },
   ]
 }

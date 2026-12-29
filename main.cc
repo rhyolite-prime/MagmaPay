@@ -7,6 +7,8 @@
 #include "gateways/registry/GatewayRegistry.h"
 #include "core/payments/PaymentService.h"
 #include "core/payments/PayoutService.h"
+#include "core/settlement/SettlementService.h"
+#include "core/settlement/ReconciliationService.h"
 #include <filesystem>
 #include <iostream>
 
@@ -49,6 +51,44 @@ int main() {
                 LOG_ERROR << "Payout worker failed: " << e.what();
             } catch (...) {
                 LOG_ERROR << "Payout worker failed with unknown error";
+            }
+        });
+    });
+    // Settlement engine (Phase 6, FR-7.7): every minute, release due
+    // pending collections per merchant policy (safeguarding-verified).
+    // Idempotent per window, so overlapping ticks are safe.
+    drogon::app().getLoop()->runEvery(60.0, []() {
+        drogon::async_run([]() -> drogon::Task<void> {
+            try {
+                const magmapay::auth::IdentityCtx systemActor;
+                const auto summary =
+                    co_await magmapay::settlement::evaluateSettlements(
+                        systemActor, "");
+                if (summary.batchesReleased > 0 || summary.batchesHeld > 0) {
+                    LOG_INFO << "Settlement tick: batches released="
+                             << summary.batchesReleased
+                             << " held=" << summary.batchesHeld
+                             << " items released=" << summary.itemsReleased
+                             << " held=" << summary.itemsHeld;
+                }
+            } catch (const std::exception& e) {
+                LOG_ERROR << "Settlement evaluation failed: " << e.what();
+            } catch (...) {
+                LOG_ERROR << "Settlement evaluation failed with unknown error";
+            }
+        });
+    });
+    // Reconciliation matcher (Phase 6, FR-7.2): every 5 minutes, match any
+    // ingested-but-unmatched rail statements.
+    drogon::app().getLoop()->runEvery(300.0, []() {
+        drogon::async_run([]() -> drogon::Task<void> {
+            try {
+                const magmapay::auth::IdentityCtx systemActor;
+                co_await magmapay::recon::matchStatement(systemActor, "", "");
+            } catch (const std::exception& e) {
+                LOG_ERROR << "Reconciliation matching failed: " << e.what();
+            } catch (...) {
+                LOG_ERROR << "Reconciliation matching failed (unknown)";
             }
         });
     });

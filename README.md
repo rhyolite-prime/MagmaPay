@@ -10,11 +10,14 @@ webhooks, reports/statements and ERP exports — behind a merchant portal.
 - Build roadmap: [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)
 - Gateway adapters: [`gateways/README.md`](gateways/README.md)
 
-**Status: Phase 5 (Merchant Portal) implemented** on top of Phases 0–4: Nuxt 4
-portal (dashboard, transactions, payouts, internal transfers, statements, team
-& roles, settings) behind a same-origin BFF, plus `GET /v1/dashboard/summary`,
-`GET /v1/statements` (JSON/CSV), `POST /v1/auth/change-password` and the
-`/v1/team` endpoints. Later phases are tracked in the implementation plan.
+**Status: Phase 6 (Reconciliation, Settlement & Reporting) implemented** on
+top of Phases 0–5: Nuxt 4 portal (dashboard, transactions, payouts, internal
+transfers, statements, settlements, reconciliation, team & roles, system logs,
+settings) behind a same-origin BFF; settlement-policy admin + idempotent batch
+engine with safeguarding verification, rail statement ingestion/auto-match with
+break workflow, FR-12 reports (cash flow, fees, settlement, volume; JSON/CSV),
+and an append-only audit trail. Later phases are tracked in the implementation
+plan.
 
 ## Stack
 
@@ -33,7 +36,9 @@ psql "postgres://magmapay:magmapay@127.0.0.1:5432/magmapay" \
   -v ON_ERROR_STOP=1 -f migrations/001_foundation.sql \
                     -f migrations/002_identity_totp_ledger.sql \
                     -f migrations/003_gateway_seeds.sql \
-                    -f migrations/004_phase3_inflow.sql
+                    -f migrations/004_phase3_inflow.sql \
+                    -f migrations/005_phase4_payouts.sql \
+                    -f migrations/006_phase6_settlement_recon_audit.sql
 docker compose --profile app up --build   # API :5555, portal :3000
 curl localhost:5555/healthz
 curl localhost:5555/readyz
@@ -113,7 +118,7 @@ core/               auth (JWT/TOTP/passwords), ledger engine, merchants, http en
 gateways/           rail adapters: contract + Paystack/Flutterwave/Hubtel stubs
 workers/            async jobs (payouts, recon, settlement scheduler)
 integrations/       ERP, KYC, screening connectors
-migrations/         versioned SQL (001_foundation, 002_identity_totp_ledger + rollbacks)
+migrations/         versioned SQL, 001–006 (+ rollbacks)
 models/             Drogon ORM model config (models/model.json)
 frontend/           Nuxt merchant portal (BusinessDesk design scheme)
 test/               Drogon test harness + unit tests

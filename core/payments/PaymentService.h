@@ -2,6 +2,7 @@
 
 #include "../auth/Identity.h"
 #include "../../gateways/GatewayTypes.h"
+#include <drogon/orm/DbClient.h>
 #include <drogon/utils/coroutine.h>
 #include <json/json.h>
 #include <cstdint>
@@ -11,12 +12,17 @@ namespace magmapay::payments {
 
 // Settlement policy subset loaded from `settlement_policy` (FR-7.4).
 struct SettlementPolicy {
+    std::string id;  // settlement_policy row id (empty = built-in default)
     std::string schedule_type = "interval";  // interval|cron|daily_cutoff
     int interval_minutes = 120;
     std::string cron_expr;
     std::string cutoff_time;                 // "HH:MM" (daily_cutoff)
     std::string timezone = "Africa/Accra";
     int hold_minutes = 0;
+    // Business-day calendar: "GH" skips Saturday/Sunday due instants (Phase 6,
+    // FR-7.4); empty = no calendar skipping. Ghana public holidays are not
+    // enumerated in v1 — weekends only.
+    std::string business_day_calendar;
 };
 
 // Gateway fee: amount * fee_bps / 10000, rounded half-up, capped at amount
@@ -35,6 +41,16 @@ int64_t computeFeeMinor(int64_t amount_minor, int fee_bps);
 //    back to a 2-hour interval alignment.
 //  - unknown type: now + hold (immediate).
 int64_t nextSettlementDueEpoch(const SettlementPolicy& policy, int64_t now_epoch_s);
+
+// Most-specific effective settlement policy for a merchant/rail pair
+// (merchant-specific beats default; rail-specific beats all-rails; latest
+// effective_from wins). Returns the built-in default (interval 120m, no
+// hold, no calendar) when no row matches. Shared with the Phase 6
+// settlement engine.
+drogon::Task<SettlementPolicy> loadSettlementPolicy(
+    const drogon::orm::DbClientPtr& db,
+    const std::string& merchantId,
+    const std::string& gatewayId);
 
 struct CreatePaymentRequest {
     std::string merchant_id;       // platform realm: target merchant (required)

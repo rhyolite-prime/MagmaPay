@@ -18,6 +18,16 @@ const STYLES: Record<string, string> = {
   locked: 'bg-red-50 text-red-700 ring-red-600/20',
   reversed: 'bg-slate-100 text-slate-600 ring-slate-500/20',
   degraded: 'bg-amber-50 text-amber-700 ring-amber-600/25',
+  released: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20',
+  approved: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20',
+  held: 'bg-amber-50 text-amber-700 ring-amber-600/25',
+  checking: 'bg-sky-50 text-sky-700 ring-sky-600/20',
+  draft: 'bg-slate-100 text-slate-600 ring-slate-500/20',
+  open: 'bg-red-50 text-red-700 ring-red-600/20',
+  resolved: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20',
+  ignored: 'bg-slate-100 text-slate-600 ring-slate-500/20',
+  matched: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20',
+  mismatched: 'bg-red-50 text-red-700 ring-red-600/20',
 }
 
 const label = computed(() => {

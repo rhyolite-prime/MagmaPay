@@ -169,28 +169,51 @@ int64_t computeFeeMinor(int64_t amount_minor, int fee_bps) {
     return fee;
 }
 
+namespace {
+
+// Advances an epoch to the next business day (Mon-Fri UTC; Africa/Accra is
+// UTC) preserving the time of day. Weekday: epoch day 0 (1970-01-01) was a
+// Thursday, so ((days % 7) + 4) mod 7 yields 0=Sunday..6=Saturday.
+int64_t nextBusinessDayEpoch(int64_t epoch_s) {
+    int64_t days = epoch_s >= 0 ? epoch_s / 86400 : -((-epoch_s + 86399) / 86400);
+    int64_t dow = ((days % 7) + 7 + 4) % 7;  // 0=Sun .. 6=Sat
+    if (dow == 6) return epoch_s + 2 * 86400;       // Saturday -> Monday
+    if (dow == 0) return epoch_s + 86400;           // Sunday -> Monday
+    return epoch_s;
+}
+
+}  // namespace
+
 int64_t nextSettlementDueEpoch(const SettlementPolicy& policy, int64_t now_epoch_s) {
     const int64_t t = now_epoch_s + static_cast<int64_t>(policy.hold_minutes) * 60;
+    int64_t due;
     if (policy.schedule_type == "interval") {
         const int64_t step =
             (policy.interval_minutes > 0 ? policy.interval_minutes : 120) * 60;
-        return ceilToStep(t, step);
-    }
-    if (policy.schedule_type == "daily_cutoff") {
+        due = ceilToStep(t, step);
+    } else if (policy.schedule_type == "daily_cutoff") {
         int hh = 16, mm = 0;
         if (!parseCutoff(policy.cutoff_time, hh, mm)) {
-            return ceilToStep(t, 120 * 60);
+            due = ceilToStep(t, 120 * 60);
+        } else {
+            const int64_t days = t >= 0 ? t / 86400 : -((-t + 86399) / 86400);
+            int64_t candidate = days * 86400 + hh * 3600 + mm * 60;
+            if (candidate <= t) candidate += 86400;
+            due = candidate;
         }
-        const int64_t days = t >= 0 ? t / 86400 : -((-t + 86399) / 86400);
-        int64_t candidate = days * 86400 + hh * 3600 + mm * 60;
-        if (candidate <= t) candidate += 86400;
-        return candidate;
+    } else if (policy.schedule_type == "cron") {
+        if (auto next = nextCronEpoch(policy.cron_expr, t)) {
+            due = *next;
+        } else {
+            due = ceilToStep(t, 120 * 60);
+        }
+    } else {
+        due = t;  // immediate (T+0)
     }
-    if (policy.schedule_type == "cron") {
-        if (auto next = nextCronEpoch(policy.cron_expr, t)) return *next;
-        return ceilToStep(t, 120 * 60);
+    if (policy.business_day_calendar == "GH") {
+        due = nextBusinessDayEpoch(due);
     }
-    return t;  // immediate (T+0)
+    return due;
 }
 
 // ---------------------------------------------------------------------------
@@ -310,13 +333,18 @@ drogon::Task<WalletRow> loadWalletForUpdate(const drogon::orm::DbClientPtr& db,
 
 // Most-specific enabled policy wins: merchant+rail > merchant > default+rail
 // > default (see SQL ordering). Falls back to a 2-hour interval.
-drogon::Task<SettlementPolicy> loadPolicy(const drogon::orm::DbClientPtr& db,
-                                          const std::string& merchantId,
-                                          const std::string& gatewayId) {
+}  // namespace
+
+// Exported (see PaymentService.h): shared with the Phase 6 settlement engine.
+drogon::Task<SettlementPolicy> loadSettlementPolicy(
+    const drogon::orm::DbClientPtr& db,
+    const std::string& merchantId,
+    const std::string& gatewayId) {
     SettlementPolicy policy;
     auto rows = co_await db->execSqlCoro(
-        "SELECT schedule_type, interval_minutes, cron_expr,"
-        " cutoff_time::text AS cutoff_time, timezone, hold_minutes"
+        "SELECT id::text AS id, schedule_type, interval_minutes, cron_expr,"
+        " cutoff_time::text AS cutoff_time, timezone, hold_minutes,"
+        " business_day_calendar"
         " FROM settlement_policy"
         " WHERE enabled"
         " AND (effective_from IS NULL OR effective_from <= now())"
@@ -337,8 +365,12 @@ drogon::Task<SettlementPolicy> loadPolicy(const drogon::orm::DbClientPtr& db,
     if (policy.timezone.empty()) policy.timezone = "Africa/Accra";
     if (!row["hold_minutes"].isNull())
         policy.hold_minutes = row["hold_minutes"].as<int>();
+    policy.id = fieldStr(row["id"]);
+    policy.business_day_calendar = fieldStr(row["business_day_calendar"]);
     co_return policy;
 }
+
+namespace {
 
 struct TxnRow {
     std::string id;
@@ -459,12 +491,15 @@ drogon::Task<void> postInflowSuccess(const drogon::orm::DbClientPtr& db,
             txn.merchantId, txn.id, fee, txn.currency, ref, feeIncomeKey);
     }
 
+    const std::string settlementState =
+        credit_available ? "available" : "pending";
     co_await db->execSqlCoro(
         "UPDATE \"transaction\" SET status = 'succeeded', fee_minor = $1,"
         " settlement_due_at = to_timestamp($2::bigint),"
-        " available_at = to_timestamp($2::bigint), updated_at = now()"
+        " available_at = to_timestamp($2::bigint), updated_at = now(),"
+        " settlement_state = $4"
         " WHERE id = $3::uuid",
-        fee, due, txn.id);
+        fee, due, txn.id, settlementState);
 
     Json::Value payload;
     payload["feeMinor"] = fee;
@@ -634,7 +669,7 @@ drogon::Task<CreatePaymentResult> createPayment(const auth::IdentityCtx& ctx,
         fee_bps = adapter->config().fee_bps;
     }
     const SettlementPolicy policy =
-        co_await loadPolicy(db, merchantId, gres.gateway_id);
+        co_await loadSettlementPolicy(db, merchantId, gres.gateway_id);
     {
         auto tx = co_await db->newTransactionCoro();
         try {
@@ -815,7 +850,7 @@ drogon::Task<WebhookApplyResult> applyWebhookOutcome(
                     fee_bps = adapter->config().fee_bps;
                 }
                 const SettlementPolicy policy =
-                    co_await loadPolicy(tx, txn.merchantId, gateway_id);
+                    co_await loadSettlementPolicy(tx, txn.merchantId, gateway_id);
                 co_await postInflowSuccess(tx, txn, fee_bps, policy,
                                            nowEpochSeconds());
                 db::CommitTransaction committer{std::move(tx)};

@@ -400,9 +400,8 @@ catch-all proxy (`/api/v1/*`, cookie→Bearer server-side), QR enrollment with
 5-minute countdown, dashboard (balances, 7-day chart, rails, recent txns),
 transactions (filters + detail drawer), payouts (saved beneficiaries, confirm
 dialog), internal transfers, statements (CSV download), team & roles, settings
-& security. Deferred: System logs waits for the Phase 6 audit trail (no
-activity table yet); FR-9.11 sandbox is the `MockGateway` rail, visible in-portal
-when enabled. Also fixed in this phase: cursor pagination binds broke on empty
+& security. (System logs landed in Phase 6 — see §11.) FR-9.11 sandbox is the
+`MockGateway` rail, visible in-portal when enabled. Also fixed in this phase: cursor pagination binds broke on empty
 cursors (`$n::uuid` param typing) — all five list services now bind
 infinity/max-uuid sentinels for the first page.
 
@@ -460,6 +459,28 @@ cannot reach any protected page.
 ## 11. Phase 6 — Reconciliation, Settlement & Reporting
 
 **Goal:** Money movements are provably correct vs rails; merchants get statements.
+
+**Status: implemented** (migration `006_phase6_settlement_recon_audit.sql`).
+Backend: `SettlementService` (effective-dated policy CRUD + batch engine),
+`ReconciliationService` (statement ingest/auto-match/breaks/report),
+`ReportingService` (cash-flow, fees, settlement, volume), `AuditService`
+(append-only `audit_log`, DB trigger-enforced) + controllers
+(`SettlementCtrl`, `ReconciliationCtrl`, `ReportCtrl`, `AuditCtrl`). Scheduler
+ticks in `main.cc`: settlement evaluation every 60s, recon matching every 5 min.
+Key semantics: inflows carry `transaction.settlement_state`
+(`pending` → batch → `released`, or `available` when credited straight away);
+batch release is idempotent per item-set (attempt-suffixed
+`settle-release:<txn>:in/out` ledger keys — a held set re-evaluates under the
+next attempt once the safeguarding pool is fixed); safeguarding gate holds the
+whole batch when customer liability (available + pending) exceeds the active
+pool for a currency; rail `topup` lines credit the `rail_float` account (no
+ledger entry — platform postings have no merchant attribution). Ghana business
+calendar skips weekends only (no holiday enumeration in v1). Frontend:
+Settlements page (batches, line items, policies), Reconciliation page (breaks,
+resolve, platform ingest), System logs page (audit trail, FR-9.7). Deferred:
+PDF/Excel export (CSV + JSON only, FR-12.8 partial), scheduled report delivery
+(FR-12.7), audit coverage of merchant create/status endpoints (team, password,
+policy, batch and recon actions are audited today).
 
 **Tasks**
 - `SchedulerPlugin` jobs for provider-cycle reconciliation (FR-7.1) and for

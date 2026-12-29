@@ -130,3 +130,86 @@ export interface TransferResult {
   toAvailableAfterMinor: number
   replayed: boolean
 }
+
+// ---- Phase 6: settlement, reconciliation, audit ---------------------------
+
+export interface SettlementPolicy {
+  id: string
+  merchantId: string | null
+  gatewayId: string | null
+  scheduleType: string // interval | daily_cutoff | cron | immediate
+  intervalMinutes: number
+  cronExpr: string | null
+  cutoffTime: string | null
+  timezone: string
+  holdMinutes: number
+  businessDayCalendar: string
+  enabled: boolean
+  isDefault?: boolean
+  effectiveFrom: string
+  effectiveTo: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface SettlementItem {
+  transactionId: string
+  grossMinor: number
+  feeMinor: number
+  netMinor: number
+  status: string // released | held | failed
+  reason: string
+  createdAt: string
+}
+
+export interface SettlementBatch {
+  id: string
+  merchantId: string
+  policyId: string
+  gatewayId?: string | null
+  windowStart: string
+  windowEnd: string
+  grossMinor: number
+  feeMinor: number
+  netMinor: number
+  txnCount: number
+  status: string // draft | checking | approved | released | held | failed
+  holdReason: string
+  approvedAt: string | null
+  releasedAt: string | null
+  createdAt: string
+  items?: SettlementItem[]
+}
+
+export interface ReconBreak {
+  id: string
+  gatewayId: string
+  breakType: string // unmatched_rail_line | amount_mismatch | missing_in_statement
+  status: string // open | resolved | ignored
+  statementId: string | null
+  statementLineId: string | null
+  transactionId: string | null
+  merchantId: string | null
+  expectedMinor: number | null
+  actualMinor: number | null
+  currency: string
+  resolutionNote: string
+  resolvedBy: string
+  resolvedAt: string | null
+  createdAt: string
+}
+
+export interface AuditEntry {
+  id: number
+  actorType: string
+  actorId: string | null
+  actorEmail: string
+  merchantId: string | null
+  action: string
+  entityType: string
+  entityId: string
+  beforeState: unknown
+  afterState: unknown
+  ipAddress: string
+  createdAt: string
+}
