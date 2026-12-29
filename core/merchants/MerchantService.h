@@ -27,6 +27,14 @@ drogon::Task<CreateMerchantResult> createMerchant(CreateMerchantRequest req);
 drogon::Task<Json::Value> getMerchant(const std::string& merchantId);
 drogon::Task<Json::Value> listMerchants(int limit, const std::string& cursorTs,
                                         const std::string& cursorId);
+// Per-merchant payout/transfer limits (Phase 4, FR-5.3/6.4). railId empty =
+// all rails. Null daily/per-txn = unlimited.
+drogon::Task<Json::Value> getMerchantLimits(const std::string& merchantId);
+drogon::Task<Json::Value> upsertMerchantLimit(
+    const std::string& merchantId, const std::string& railId,
+    const std::string& kind, bool hasDaily, int64_t dailyLimitMinor,
+    bool hasPerTxn, int64_t perTxnMaxMinor);
+
 // Empty status/kycStatus leaves that field unchanged.
 drogon::Task<Json::Value> setMerchantStatus(const std::string& merchantId,
                                             const std::string& status,

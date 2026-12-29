@@ -229,4 +229,108 @@ drogon::Task<Json::Value> setMerchantStatus(const std::string& merchantId,
     }
 }
 
+drogon::Task<Json::Value> getMerchantLimits(const std::string& merchantId) {
+    auto db = requireDb();
+    try {
+        auto exists = co_await db->execSqlCoro(
+            "SELECT 1 FROM merchant WHERE id = $1::uuid LIMIT 1", merchantId);
+        if (exists.empty()) {
+            throw ApiError::notFound("merchant_not_found", "Merchant not found");
+        }
+        auto rows = co_await db->execSqlCoro(
+            "SELECT id::text AS id, rail_id, kind, daily_limit_minor,"
+            " per_txn_max_minor FROM merchant_limit"
+            " WHERE merchant_id = $1::uuid ORDER BY kind, rail_id NULLS FIRST",
+            merchantId);
+        Json::Value items(Json::arrayValue);
+        for (const auto& row : rows) {
+            Json::Value item;
+            item["id"] = fieldStr(row["id"]);
+            item["railId"] =
+                row["rail_id"].isNull() ? Json::nullValue
+                                        : Json::Value(fieldStr(row["rail_id"]));
+            item["kind"] = fieldStr(row["kind"]);
+            item["dailyLimitMinor"] =
+                row["daily_limit_minor"].isNull()
+                    ? Json::nullValue
+                    : Json::Value(row["daily_limit_minor"].as<int64_t>());
+            item["perTxnMaxMinor"] =
+                row["per_txn_max_minor"].isNull()
+                    ? Json::nullValue
+                    : Json::Value(row["per_txn_max_minor"].as<int64_t>());
+            items.append(item);
+        }
+        Json::Value out;
+        out["items"] = items;
+        co_return out;
+    } catch (const ApiError&) {
+        throw;
+    } catch (const std::exception& e) {
+        LOG_ERROR << "getMerchantLimits failed: " << e.what();
+        throw ApiError::unavailable("merchant_unavailable",
+                                    "Merchant service unavailable");
+    }
+}
+
+drogon::Task<Json::Value> upsertMerchantLimit(const std::string& merchantId,
+                                              const std::string& railId,
+                                              const std::string& kind,
+                                              bool hasDaily,
+                                              int64_t dailyLimitMinor,
+                                              bool hasPerTxn,
+                                              int64_t perTxnMaxMinor) {
+    if (kind != "payout" && kind != "transfer") {
+        throw ApiError::badRequest("invalid_limit", "kind must be payout or transfer");
+    }
+    if ((hasDaily && dailyLimitMinor < 0) || (hasPerTxn && perTxnMaxMinor < 0)) {
+        throw ApiError::badRequest("invalid_limit", "Limits must be >= 0");
+    }
+    auto db = requireDb();
+    try {
+        auto rows = co_await db->execSqlCoro(
+            "INSERT INTO merchant_limit (merchant_id, rail_id, kind,"
+            " daily_limit_minor, per_txn_max_minor)"
+            " VALUES ($1::uuid, $2, $3, $4, $5)"
+            " ON CONFLICT (merchant_id, COALESCE(rail_id, ''), kind)"
+            " DO UPDATE SET daily_limit_minor = EXCLUDED.daily_limit_minor,"
+            " per_txn_max_minor = EXCLUDED.per_txn_max_minor, updated_at = now()"
+            " RETURNING id::text AS id, rail_id, kind, daily_limit_minor,"
+            " per_txn_max_minor",
+            merchantId,
+            railId.empty() ? std::optional<std::string>{}
+                           : std::optional<std::string>{railId},
+            kind,
+            hasDaily ? std::optional<int64_t>{dailyLimitMinor}
+                     : std::optional<int64_t>{},
+            hasPerTxn ? std::optional<int64_t>{perTxnMaxMinor}
+                      : std::optional<int64_t>{});
+        Json::Value item;
+        item["id"] = fieldStr(rows[0]["id"]);
+        item["railId"] = rows[0]["rail_id"].isNull()
+                             ? Json::nullValue
+                             : Json::Value(fieldStr(rows[0]["rail_id"]));
+        item["kind"] = fieldStr(rows[0]["kind"]);
+        item["dailyLimitMinor"] =
+            rows[0]["daily_limit_minor"].isNull()
+                ? Json::nullValue
+                : Json::Value(rows[0]["daily_limit_minor"].as<int64_t>());
+        item["perTxnMaxMinor"] =
+            rows[0]["per_txn_max_minor"].isNull()
+                ? Json::nullValue
+                : Json::Value(rows[0]["per_txn_max_minor"].as<int64_t>());
+        co_return item;
+    } catch (const ApiError&) {
+        throw;
+    } catch (const drogon::orm::DrogonDbException& e) {
+        const std::string msg = e.what();
+        if (msg.find("foreign key") != std::string::npos) {
+            throw ApiError::badRequest("invalid_rail",
+                                       "Unknown railId or merchantId");
+        }
+        LOG_ERROR << "upsertMerchantLimit failed: " << e.what();
+        throw ApiError::unavailable("merchant_unavailable",
+                                    "Merchant service unavailable");
+    }
+}
+
 }  // namespace magmapay::merchants

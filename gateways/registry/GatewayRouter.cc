@@ -87,12 +87,14 @@ drogon::Task<InflowResult> GatewayRouter::executeInflow(
 }
 
 drogon::Task<PayoutResult> GatewayRouter::executePayout(
-    const PayoutRequest& req, GatewayCapability capability) {
+    const PayoutRequest& req, GatewayCapability capability,
+    const std::string& preferred_gateway) {
     RouteRequest route;
     route.capability = capability;
     route.direction = Direction::Out;
     route.currency = req.currency;
     route.amount_minor = req.amount_minor;
+    route.preferred_gateway = preferred_gateway;
     const auto candidates = rank(route);
     if (candidates.empty()) {
         throw GatewayError("no_route",

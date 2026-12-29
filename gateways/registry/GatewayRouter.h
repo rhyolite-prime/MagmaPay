@@ -33,8 +33,9 @@ public:
 
     drogon::Task<InflowResult> executeInflow(
         const InflowRequest& req, const std::string& preferred_gateway = "");
-    drogon::Task<PayoutResult> executePayout(const PayoutRequest& req,
-                                             GatewayCapability capability);
+    drogon::Task<PayoutResult> executePayout(
+        const PayoutRequest& req, GatewayCapability capability,
+        const std::string& preferred_gateway = "");
     drogon::Task<StatusResult> executeStatusCheck(const std::string& gateway_id,
                                                   const std::string& external_ref);
 

@@ -10,7 +10,7 @@ webhooks, reports/statements and ERP exports — behind a merchant portal.
 - Build roadmap: [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)
 - Gateway adapters: [`gateways/README.md`](gateways/README.md)
 
-**Status: Phase 3 (Inflow & Webhooks) implemented** on top of Phases 0–2. Later phases are tracked in the implementation plan. Note: the C++
+**Status: Phase 4 (Payouts, Transfers & Beneficiaries) implemented** on top of Phases 0–3. Later phases are tracked in the implementation plan. Note: the C++
 build is validated by CI/containers — the dev sandbox used for the portal
 build has no Drogon toolchain.
 
@@ -73,13 +73,16 @@ Envelope: `{data, error, meta}`; errors carry `{code, message}`.
 | `GET /v1/auth/me` · `POST /v1/auth/logout` | JWT | Current identity / logout |
 | `POST /v1/merchants` | platform `super_admin`/`operator` | Onboard merchant + GHS wallet + admin user (password generated + returned once when omitted) |
 | `GET /v1/merchants` · `GET /v1/merchants/{id}` · `PATCH /v1/merchants/{id}/status` | platform / own-record | Lifecycle reads + status/KYC transitions |
-| `POST /v1/ledger/transfers` | merchant `admin`/`finance` or platform finance | Internal wallet→wallet transfer; requires `Idempotency-Key` header |
+| `POST /v1/ledger/transfers` | merchant `admin`/`finance` or platform finance | Internal wallet→wallet transfer (optional `feeBps` platform fee); requires `Idempotency-Key` header — Phase 4 fee |
 | `POST /v1/ledger/reversals` | same | Compensating reversal of a succeeded transfer |
 | `GET /v1/balance` | JWT | Wallet balances (merchant realm: own only) |
 | `GET /v1/transactions` · `GET /v1/transactions/{id}` | JWT | Tenant-scoped, keyset-paginated reads; cross-tenant = 404 |
 | `GET /v1/gateways` · `GET /v1/gateways/{id}` | platform | Gateway registry snapshot w/ capabilities, fees, limits, health (no secrets) — Phase 2 |
 | `POST /v1/payments` · `GET /v1/payments` · `GET /v1/payments/{id}` | merchant `admin`/`finance` or platform | Inflow payments: idempotent create (routed to a rail, returns instruction), tenant-scoped reads — Phase 3 |
 | `POST /webhooks/{gatewayId}` | rail signature | Webhook ingress: verify → normalize → idempotent apply (credit pending + fee + ledger + outbox `payment.succeeded`) — Phase 3 |
+| `POST /v1/payouts` · `POST /v1/payouts/bulk` · `GET /v1/payouts` · `GET /v1/payouts/{id}` | merchant `admin`/`finance` or platform | Outflow payouts: reserve-debit (amount+fee, limits + rail-float gate), async worker dispatch/poll, failure reverses cleanly; `destinationType=internal` settles instantly — Phase 4 |
+| `POST /v1/beneficiaries` · `GET /v1/beneficiaries` · `GET /v1/beneficiaries/{id}` · `DELETE /v1/beneficiaries/{id}` | merchant `admin`/`finance` or platform | Saved destinations with GH wallet/bank validation (DELETE soft-disables) — Phase 4 |
+| `GET /v1/merchants/{id}/limits` · `POST /v1/merchants/{id}/limits` | platform (set: also merchant `admin`/`finance` own) | Per-merchant payout/transfer daily + per-txn limits, all-rails or per-rail — Phase 4 |
 
 Gateway rails (Phase 2): MTN MoMo collection, Paystack, Flutterwave, Hubtel
 and a deterministic mock behind one normalized adapter contract + policy

@@ -2,6 +2,7 @@
 #include "../core/http/ApiEnvelope.h"
 #include "../core/http/ServiceError.h"
 #include "../core/payments/PaymentService.h"
+#include "../core/payments/PayoutService.h"
 #include "../gateways/registry/GatewayRegistry.h"
 #include <drogon/drogon.h>
 
@@ -45,8 +46,14 @@ drogon::Task<drogon::HttpResponsePtr> WebhookCtrl::receive(
         }
         auto parsed = adapter->parseWebhook(payload.raw_body,
                                             payload.signature_header);
-        const auto applied =
+        auto applied =
             co_await payments::applyWebhookOutcome(gatewayId, parsed);
+        if (!applied.applied && applied.reason == "transaction_not_found") {
+            // Not an inflow: try the payout book (Phase 4, FR-5.6). A
+            // payout matched by rail + external_ref finalizes or reverses
+            // its reserve debit.
+            applied = co_await payments::applyPayoutWebhook(gatewayId, parsed);
+        }
         LOG_INFO << "WebhookCtrl: gateway=" << gatewayId
                  << " event=" << parsed.canonical_event
                  << " ref=" << parsed.external_ref

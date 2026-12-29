@@ -374,6 +374,19 @@ balance correct; event emitted.
 **Exit criteria:** Payout to MTN wallet + bank (mock) succeeds; failure reverses
 cleanly; internal transfer is instant and atomic; bulk payout rows tracked.
 
+**Status (2026-12-29): implemented.** `BeneficiaryCtrl`/`BeneficiaryService`
+(GH MSISDN + bank-account validation, network derivation, soft-disable),
+`PayoutCtrl` single + bulk (`PayoutService`, reserve-debit with
+limit/float gates and rail fee), the async payout worker in `main.cc`
+(30s tick: dispatch → poll → finalize/reverse with compensating ledger
+entries), payout webhook application via `WebhookCtrl` fallback, merchant
+limits endpoints (`/v1/merchants/{id}/limits`), rail-float safeguarding
+accounts with daily deduped low-float alerts, and internal transfers
+extended with optional `feeBps` (`POST /v1/ledger/transfers`; destination
+`internal` payouts settle instantly through the same path). Migration 005
+validated up/down on PostgreSQL; mock-rail end-to-end payout and live-rail
+sandbox runs remain gated on CI/container + provider credentials.
+
 ---
 
 ## 10. Phase 5 — Merchant Portal

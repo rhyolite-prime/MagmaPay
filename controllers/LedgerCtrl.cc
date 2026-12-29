@@ -70,6 +70,13 @@ drogon::Task<drogon::HttpResponsePtr> LedgerCtrl::transfer(drogon::HttpRequestPt
                                        "amountMinor (integer pesewas) is required");
         }
         tr.amountMinor = body["amountMinor"].asInt64();
+        if (body.isMember("feeBps") && body["feeBps"].isNumeric()) {
+            tr.feeBps = body["feeBps"].asInt();
+            if (tr.feeBps < 0 || tr.feeBps > 10000) {
+                throw ApiError::badRequest("invalid_request",
+                                           "feeBps must be between 0 and 10000");
+            }
+        }
         const auto ctx = auth::identityFromRequest(req);
         auto result = co_await ledger::transferInternal(ctx, std::move(tr));
         co_return api::successResponse(transferData(result));

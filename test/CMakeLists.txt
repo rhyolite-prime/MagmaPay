@@ -3,6 +3,7 @@ project(MagmaPay_test CXX)
 
 add_executable(${PROJECT_NAME} test_main.cc health_test.cc crypto_test.cc
                password_test.cc totp_test.cc gateway_contract_test.cc payment_test.cc
+               payout_test.cc
                ${CMAKE_CURRENT_SOURCE_DIR}/../controllers/HealthCtrl.cc
                ${CMAKE_CURRENT_SOURCE_DIR}/../core/auth/Crypto.cc
                ${CMAKE_CURRENT_SOURCE_DIR}/../core/auth/PasswordHasher.cc
@@ -16,7 +17,10 @@ add_executable(${PROJECT_NAME} test_main.cc health_test.cc crypto_test.cc
                ${CMAKE_CURRENT_SOURCE_DIR}/../gateways/mock/MockGatewayAdapter.cc
                ${CMAKE_CURRENT_SOURCE_DIR}/../gateways/registry/GatewayRegistry.cc
                ${CMAKE_CURRENT_SOURCE_DIR}/../gateways/registry/GatewayRouter.cc
-               ${CMAKE_CURRENT_SOURCE_DIR}/../core/payments/PaymentService.cc)
+               ${CMAKE_CURRENT_SOURCE_DIR}/../core/payments/PayoutService.cc
+               ${CMAKE_CURRENT_SOURCE_DIR}/../core/payments/BeneficiaryService.cc
+               ${CMAKE_CURRENT_SOURCE_DIR}/../core/payments/PaymentService.cc
+               ${CMAKE_CURRENT_SOURCE_DIR}/../core/ledger/LedgerService.cc)
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
 # ##############################################################################

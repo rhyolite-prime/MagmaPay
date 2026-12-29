@@ -17,6 +17,10 @@ public:
                   "TenantFilter", "RbacFilter");
     ADD_METHOD_TO(MerchantCtrl::updateStatus, "/v1/merchants/{1}/status",
                   drogon::Patch, "AuthFilter", "TenantFilter", "RbacFilter");
+    ADD_METHOD_TO(MerchantCtrl::getLimits, "/v1/merchants/{1}/limits",
+                  drogon::Get, "AuthFilter", "TenantFilter", "RbacFilter");
+    ADD_METHOD_TO(MerchantCtrl::upsertLimit, "/v1/merchants/{1}/limits",
+                  drogon::Post, "AuthFilter", "TenantFilter", "RbacFilter");
     METHOD_LIST_END
 
     drogon::Task<drogon::HttpResponsePtr> create(drogon::HttpRequestPtr req);
@@ -25,6 +29,10 @@ public:
     drogon::Task<drogon::HttpResponsePtr> list(drogon::HttpRequestPtr req);
     drogon::Task<drogon::HttpResponsePtr> updateStatus(drogon::HttpRequestPtr req,
                                                       std::string merchantId);
+    drogon::Task<drogon::HttpResponsePtr> getLimits(drogon::HttpRequestPtr req,
+                                                    std::string merchantId);
+    drogon::Task<drogon::HttpResponsePtr> upsertLimit(
+        drogon::HttpRequestPtr req, std::string merchantId);
 };
 
 }  // namespace magmapay

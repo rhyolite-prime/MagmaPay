@@ -1,6 +1,7 @@
 #include "LedgerService.h"
 #include "../auth/Crypto.h"
 #include "../db/TransactionUtil.h"
+#include "../payments/PaymentService.h"
 #include "../http/ServiceError.h"
 #include <drogon/drogon.h>
 #include <map>
@@ -138,10 +139,11 @@ drogon::Task<TransferResult> transferInternal(const auth::IdentityCtx& ctx,
         throw ApiError::badRequest("invalid_amount",
                                    "amountMinor must be greater than zero");
     }
+    const int64_t feeMinor = payments::computeFeeMinor(req.amountMinor, req.feeBps);
     const std::string requestHash = crypto::sha256Hex(
         "transfer|" + req.fromWalletId + "|" + req.toWalletId + "|" +
         std::to_string(req.amountMinor) + "|" + req.currency + "|" +
-        req.reference);
+        req.reference + "|" + std::to_string(req.feeBps));
     auto db = drogon::app().getDbClient();
     if (!db) {
         throw ApiError::unavailable("ledger_unavailable",
@@ -189,7 +191,7 @@ drogon::Task<TransferResult> transferInternal(const auth::IdentityCtx& ctx,
             co_return replay;
         }
         co_await requireMerchantsActive(tx, from.merchantId, to.merchantId);
-        if (from.available < req.amountMinor) {
+        if (from.available < req.amountMinor + feeMinor) {
             tx->rollback();
             throw ApiError::conflict("insufficient_funds",
                                      "Source wallet balance is insufficient");
@@ -198,20 +200,20 @@ drogon::Task<TransferResult> transferInternal(const auth::IdentityCtx& ctx,
             "INSERT INTO \"transaction\" (merchant_id, wallet_id, type, status,"
             " amount_minor, fee_minor, currency, from_wallet_id, to_wallet_id,"
             " idempotency_key, request_hash, counterparty_merchant_id, available_at)"
-            " VALUES ($1::uuid, $2::uuid, 'transfer', 'succeeded', $3, 0, $4,"
-            " $2::uuid, $5::uuid, $6, $7, $8::uuid, now()) RETURNING id::text",
-            from.merchantId, from.id, req.amountMinor, currency, to.id,
+            " VALUES ($1::uuid, $2::uuid, 'transfer', 'succeeded', $3, $4, $5,"
+            " $2::uuid, $6::uuid, $7, $8, $9::uuid, now()) RETURNING id::text",
+            from.merchantId, from.id, req.amountMinor, feeMinor, currency, to.id,
             req.idempotencyKey, requestHash, to.merchantId);
         const std::string txnId = fieldStr(inserted[0]["id"]);
         co_await tx->execSqlCoro(
             "UPDATE wallet SET available_minor = available_minor - $1,"
             " version = version + 1 WHERE id = $2::uuid",
-            req.amountMinor, from.id);
+            req.amountMinor + feeMinor, from.id);
         co_await tx->execSqlCoro(
             "UPDATE wallet SET available_minor = available_minor + $1,"
             " version = version + 1 WHERE id = $2::uuid",
             req.amountMinor, to.id);
-        const int64_t fromAfter = from.available - req.amountMinor;
+        const int64_t fromAfter = from.available - req.amountMinor - feeMinor;
         const int64_t toAfter = to.available + req.amountMinor;
         co_await tx->execSqlCoro(
             "INSERT INTO ledger_entry (wallet_id, merchant_id, transaction_id,"
@@ -219,8 +221,41 @@ drogon::Task<TransferResult> transferInternal(const auth::IdentityCtx& ctx,
             " reference, idempotency_key)"
             " VALUES ($1::uuid, $2::uuid, $3::uuid, 'customer_wallet', 'debit',"
             " $4, $5, $6, $7, $8)",
-            from.id, from.merchantId, txnId, req.amountMinor, currency, fromAfter,
-            req.reference, req.idempotencyKey);
+            from.id, from.merchantId, txnId, req.amountMinor + feeMinor, currency,
+            fromAfter, req.reference, req.idempotencyKey);
+        if (feeMinor > 0) {
+            co_await tx->execSqlCoro(
+                "INSERT INTO ledger_entry (wallet_id, merchant_id, transaction_id,"
+                " account_code, direction, amount_minor, currency,"
+                " balance_after_minor, reference, idempotency_key)"
+                " VALUES (NULL, $1::uuid, $2::uuid, 'fee_income', 'credit', $3,"
+                " $4, NULL, $5, $6)",
+                from.merchantId, txnId, feeMinor, currency, req.reference,
+                req.idempotencyKey + ":fee");
+        }
+        // Outbox events for both parties (FR-6.3; drained in Phase 7).
+        {
+            Json::Value payload;
+            payload["transactionId"] = txnId;
+            payload["fromMerchantId"] = from.merchantId;
+            payload["toMerchantId"] = to.merchantId;
+            payload["amountMinor"] = req.amountMinor;
+            payload["feeMinor"] = feeMinor;
+            payload["currency"] = currency;
+            const std::string payload_text = payload.toStyledString();
+            co_await tx->execSqlCoro(
+                "INSERT INTO outbox_event (merchant_id, aggregate_id,"
+                " event_type, dedupe_key, payload)"
+                " VALUES ($1::uuid, $2::uuid, 'transfer.completed', $3, $4::jsonb)"
+                " ON CONFLICT (dedupe_key) DO NOTHING",
+                from.merchantId, txnId, "transfer.completed:" + txnId, payload_text);
+            co_await tx->execSqlCoro(
+                "INSERT INTO outbox_event (merchant_id, aggregate_id,"
+                " event_type, dedupe_key, payload)"
+                " VALUES ($1::uuid, $2::uuid, 'transfer.received', $3, $4::jsonb)"
+                " ON CONFLICT (dedupe_key) DO NOTHING",
+                to.merchantId, txnId, "transfer.received:" + txnId, payload_text);
+        }
         co_await tx->execSqlCoro(
             "INSERT INTO ledger_entry (wallet_id, merchant_id, transaction_id,"
             " account_code, direction, amount_minor, currency, balance_after_minor,"
@@ -460,7 +495,7 @@ drogon::Task<Json::Value> listTransactions(const auth::IdentityCtx& ctx,
         const std::string sql =
             std::string("SELECT ") + kTransactionSelectCols +
             " FROM \"transaction\""
-            " WHERE merchant_id = $1::uuid"
+            " WHERE (merchant_id = $1::uuid OR counterparty_merchant_id = $1::uuid)"
             " AND ($2 = '' OR status = $2)"
             " AND ($3 = '' OR type = $3)"
             " AND ($4 = '' OR (created_at, id) < ($4::timestamptz, $5::uuid))"
@@ -506,8 +541,8 @@ drogon::Task<Json::Value> getTransaction(const auth::IdentityCtx& ctx,
             throw ApiError::notFound("transaction_not_found",
                                      "Transaction not found");
         }
-        if (ctx.isMerchant() &&
-            fieldStr(rows[0]["merchant_id"]) != ctx.merchantId) {
+        if (ctx.isMerchant() && fieldStr(rows[0]["merchant_id"]) != ctx.merchantId &&
+            fieldStr(rows[0]["counterparty_merchant_id"]) != ctx.merchantId) {
             throw ApiError::notFound("transaction_not_found",
                                      "Transaction not found");
         }

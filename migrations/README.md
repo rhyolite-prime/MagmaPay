@@ -7,6 +7,11 @@ Versioned SQL migrations for the single shared PostgreSQL database
 |------|----------|
 | `001_foundation.sql` | Phase 0 base schema: `merchant`, `merchant_user`, `wallet`, `gateway`, `settlement_policy`, `settlement_batch`, `safeguarding_account`, `transaction`, monthly-partitioned `ledger_entry` |
 | `001_foundation.down.sql` | Rollback (local resets only) |
+| `002_identity_totp_ledger.sql` | Phase 1: portal identity/TOTP tables, ledger chart-of-accounts widening |
+| `003_gateway_seeds.sql` | Phase 2: seeded gateway rails + fee schedule |
+| `004_phase3_inflow.sql` | Phase 3: inflow columns on `transaction`, `outbox_event`, default 2h settlement policy |
+| `005_phase4_payouts.sql` | Phase 4: `beneficiary`, `merchant_limit`, `payout_batch`, payout snapshot columns, rail-float safeguarding accounts |
+| `*.down.sql` | Rollbacks (local resets only) |
 
 ## Apply
 

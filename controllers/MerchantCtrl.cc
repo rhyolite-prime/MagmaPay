@@ -124,4 +124,66 @@ drogon::Task<drogon::HttpResponsePtr> MerchantCtrl::updateStatus(
     }
 }
 
+drogon::Task<drogon::HttpResponsePtr> MerchantCtrl::getLimits(
+    drogon::HttpRequestPtr req, std::string merchantId) {
+    try {
+        const auto ctx = auth::identityFromRequest(req);
+        if (ctx.isMerchant() && ctx.merchantId != merchantId) {
+            throw ApiError::forbidden("forbidden",
+                                      "Merchants can only read their own limits");
+        }
+        co_return api::successResponse(
+            co_await merchants::getMerchantLimits(merchantId));
+    } catch (const ApiError& e) {
+        co_return api::errorResponse(e);
+    } catch (const std::exception& e) {
+        LOG_ERROR << "MerchantCtrl::getLimits failed: " << e.what();
+        co_return api::errorResponse(ApiError::unavailable(
+            "merchant_unavailable", "Merchant service unavailable"));
+    }
+}
+
+drogon::Task<drogon::HttpResponsePtr> MerchantCtrl::upsertLimit(
+    drogon::HttpRequestPtr req, std::string merchantId) {
+    try {
+        const auto ctx = auth::identityFromRequest(req);
+        if (ctx.isMerchant()) {
+            if (auto err = auth::requireRoles(req, {"admin", "finance"})) {
+                co_return *err;
+            }
+            if (ctx.merchantId != merchantId) {
+                throw ApiError::forbidden("forbidden",
+                                          "Merchants can only set their own limits");
+            }
+        } else if (auto err = auth::requireRoles(req, {"super_admin", "operator"})) {
+            co_return *err;
+        }
+        const auto body = jsonBody(req);
+        const std::string kind = strField(body, "kind");
+        const bool hasDaily = body.isMember("dailyLimitMinor") &&
+                              !body["dailyLimitMinor"].isNull();
+        const bool hasPerTxn = body.isMember("perTxnMaxMinor") &&
+                               !body["perTxnMaxMinor"].isNull();
+        if (kind != "payout" && kind != "transfer") {
+            throw ApiError::badRequest("invalid_limit",
+                                       "kind must be payout or transfer");
+        }
+        if ((hasDaily && !body["dailyLimitMinor"].isNumeric()) ||
+            (hasPerTxn && !body["perTxnMaxMinor"].isNumeric())) {
+            throw ApiError::badRequest("invalid_limit",
+                                       "Limits must be integer minor units");
+        }
+        co_return api::successResponse(co_await merchants::upsertMerchantLimit(
+            merchantId, strField(body, "railId"), kind, hasDaily,
+            hasDaily ? body["dailyLimitMinor"].asInt64() : 0, hasPerTxn,
+            hasPerTxn ? body["perTxnMaxMinor"].asInt64() : 0));
+    } catch (const ApiError& e) {
+        co_return api::errorResponse(e);
+    } catch (const std::exception& e) {
+        LOG_ERROR << "MerchantCtrl::upsertLimit failed: " << e.what();
+        co_return api::errorResponse(ApiError::unavailable(
+            "merchant_unavailable", "Merchant service unavailable"));
+    }
+}
+
 }  // namespace magmapay

@@ -15,6 +15,7 @@ struct TransferRequest {
     int64_t amountMinor = 0;    // pesewas
     std::string currency;       // empty = wallet currency
     std::string reference;
+    int feeBps = 0;             // optional platform fee (FR-6.2), basis points
 };
 
 struct TransferResult {
