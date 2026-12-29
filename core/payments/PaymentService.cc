@@ -736,6 +736,14 @@ drogon::Task<Json::Value> listPayments(const auth::IdentityCtx& ctx,
         ctx.isMerchant() ? ctx.merchantId : merchant_id_param;
     auto db = requireDb();
     try {
+        // Empty cursor: PG infers $n::uuid/$n::timestamptz param types
+        // at bind time and rejects '' before the $n = '' guard can
+        // short-circuit. Infinity/max-uuid sentinels make the tuple
+        // predicate always-true, i.e. first page.
+        const std::string cursorTsBind =
+            cursor_ts.empty() ? std::string("infinity") : cursor_ts;
+        const std::string cursorIdBind =
+            cursor_id.empty() ? std::string("ffffffff-ffff-ffff-ffff-ffffffffffff") : cursor_id;
         auto rows = co_await db->execSqlCoro(
             std::string("SELECT ") + kPaymentCols +
                 " FROM \"transaction\""
@@ -744,7 +752,7 @@ drogon::Task<Json::Value> listPayments(const auth::IdentityCtx& ctx,
                 " AND ($2 = '' OR status = $2)"
                 " AND ($3 = '' OR (created_at, id) < ($3::timestamptz, $4::uuid))"
                 " ORDER BY created_at DESC, id DESC LIMIT $5",
-            merchantScope, status, cursor_ts, cursor_id,
+            merchantScope, status, cursorTsBind, cursorIdBind,
             static_cast<int64_t>(limit + 1));
         Json::Value items(Json::arrayValue);
         const bool hasMore = static_cast<int>(rows.size()) > limit;

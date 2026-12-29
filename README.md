@@ -10,9 +10,11 @@ webhooks, reports/statements and ERP exports — behind a merchant portal.
 - Build roadmap: [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)
 - Gateway adapters: [`gateways/README.md`](gateways/README.md)
 
-**Status: Phase 4 (Payouts, Transfers & Beneficiaries) implemented** on top of Phases 0–3. Later phases are tracked in the implementation plan. Note: the C++
-build is validated by CI/containers — the dev sandbox used for the portal
-build has no Drogon toolchain.
+**Status: Phase 5 (Merchant Portal) implemented** on top of Phases 0–4: Nuxt 4
+portal (dashboard, transactions, payouts, internal transfers, statements, team
+& roles, settings) behind a same-origin BFF, plus `GET /v1/dashboard/summary`,
+`GET /v1/statements` (JSON/CSV), `POST /v1/auth/change-password` and the
+`/v1/team` endpoints. Later phases are tracked in the implementation plan.
 
 ## Stack
 

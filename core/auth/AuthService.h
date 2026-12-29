@@ -43,4 +43,10 @@ drogon::Task<IdentityCtx> resolveSubject(const Claims& claims);
 // Deletes expired TOTP challenges and stale rate-limit windows (daily job).
 drogon::Task<void> cleanupExpiredTotp();
 
+// Changes the authenticated subject's own password (Phase 5 settings UI).
+// Verifies the current password first; throws ApiError 401 on mismatch.
+drogon::Task<void> changePassword(const IdentityCtx& ctx,
+                                  const std::string& currentPassword,
+                                  const std::string& newPassword);
+
 }  // namespace magmapay::auth

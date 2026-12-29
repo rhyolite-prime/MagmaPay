@@ -415,4 +415,39 @@ drogon::Task<void> cleanupExpiredTotp() {
     }
 }
 
+drogon::Task<void> changePassword(const IdentityCtx& ctx,
+                                  const std::string& currentPassword,
+                                  const std::string& newPassword) {
+    if (newPassword.size() < 8) {
+        throw ApiError::badRequest(
+            "weak_password", "New password must be at least 8 characters");
+    }
+    auto db = drogon::app().getDbClient();
+    if (!db) {
+        throw ApiError::unavailable("auth_unavailable",
+                                    "Authentication service unavailable");
+    }
+    const std::string table =
+        ctx.subjectType == "platform_user" ? "platform_user" : "merchant_user";
+    auto rows = co_await db->execSqlCoro(
+        "SELECT password_hash FROM " + table + " WHERE id = $1::uuid",
+        ctx.subjectId);
+    if (rows.empty()) {
+        throw ApiError::unauthorized("unauthorized", "Authentication required");
+    }
+    const std::string storedHash = fieldStr(rows[0]["password_hash"]);
+    if (!verifyPassword(currentPassword, storedHash)) {
+        throw ApiError::unauthorized("invalid_credentials",
+                                     "Current password is incorrect");
+    }
+    const std::string newHash = hashPassword(newPassword);
+    auto updated = co_await db->execSqlCoro(
+        "UPDATE " + table + " SET password_hash = $1 WHERE id = $2::uuid",
+        newHash, ctx.subjectId);
+    if (updated.affectedRows() != 1) {
+        throw ApiError::unavailable("auth_unavailable",
+                                    "Password could not be changed");
+    }
+}
+
 }  // namespace magmapay::auth

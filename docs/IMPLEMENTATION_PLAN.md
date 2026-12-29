@@ -391,6 +391,21 @@ sandbox runs remain gated on CI/container + provider credentials.
 
 ## 10. Phase 5 — Merchant Portal
 
+**Status: implemented.** Backend: `DashboardCtrl` (summary aggregate),
+`StatementCtrl` (JSON + CSV statement reads), `TeamCtrl` (list/create/update/
+TOTP-reset, last-admin and self-demotion guards), `POST /v1/auth/change-password`,
+merchant-safe `GET /v1/gateways` view (enabled rails, no fees/limits/secrets),
+and an honest 501 `ApiKeyCtrl` stub until the FR-8 key program. Frontend: BFF
+catch-all proxy (`/api/v1/*`, cookie→Bearer server-side), QR enrollment with
+5-minute countdown, dashboard (balances, 7-day chart, rails, recent txns),
+transactions (filters + detail drawer), payouts (saved beneficiaries, confirm
+dialog), internal transfers, statements (CSV download), team & roles, settings
+& security. Deferred: System logs waits for the Phase 6 audit trail (no
+activity table yet); FR-9.11 sandbox is the `MockGateway` rail, visible in-portal
+when enabled. Also fixed in this phase: cursor pagination binds broke on empty
+cursors (`$n::uuid` param typing) — all five list services now bind
+infinity/max-uuid sentinels for the first page.
+
 **Goal:** Merchants self-serve the core product in a UI.
 
 **Tasks (API first, then UI; BusinessDesk design scheme)**

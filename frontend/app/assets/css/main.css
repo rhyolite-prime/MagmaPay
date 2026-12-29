@@ -100,3 +100,113 @@ body {
   color: #fff;
   box-shadow: inset 3px 0 0 var(--brand-accent);
 }
+
+/* ── Portal component classes (Phase 5 screens) ──────────────────────── */
+@layer components {
+  .field-label {
+    display: block;
+    margin-bottom: 0.375rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--color-ink);
+  }
+  .field-hint { margin-top: 0.25rem; font-size: 0.75rem; color: var(--color-ink-faint); }
+  .field-input {
+    width: 100%;
+    border-radius: 0.5rem;
+    border: 1px solid var(--color-line);
+    background: var(--color-surface);
+    padding: 0.625rem 0.875rem;
+    font-size: 0.875rem;
+    color: var(--color-ink);
+  }
+  .field-input::placeholder { color: var(--color-ink-faint); }
+  .field-input:focus {
+    outline: none;
+    border-color: var(--brand-primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-primary) 18%, transparent);
+  }
+  .field-input:disabled { opacity: 0.6; cursor: not-allowed; }
+
+  .btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: 0.5rem;
+    background: var(--brand-primary);
+    color: #fff;
+    padding: 0.625rem 1.125rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    transition: opacity 0.15s ease;
+  }
+  .btn-primary:hover:not(:disabled) { opacity: 0.92; }
+  .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
+  .btn-danger { background: #B91C1C; }
+
+  .btn-ghost {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--color-line);
+    background: var(--color-surface);
+    color: var(--color-ink-soft);
+    padding: 0.625rem 1.125rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+  .btn-ghost:hover:not(:disabled) { background: var(--color-canvas); color: var(--color-ink); }
+  .btn-ghost:disabled { opacity: 0.55; cursor: not-allowed; }
+
+  .btn-link {
+    color: var(--brand-primary);
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+  .btn-link:hover { text-decoration: underline; text-underline-offset: 2px; }
+  .btn-link:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  .data-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+  .data-table th {
+    text-align: left;
+    padding: 0.625rem 1rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--color-ink-faint);
+    border-bottom: 1px solid var(--color-line);
+    white-space: nowrap;
+  }
+  .data-table td {
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid var(--color-line);
+    color: var(--color-ink);
+    vertical-align: middle;
+  }
+  .data-table tbody tr:last-child td { border-bottom: none; }
+  .data-table tbody tr.clickable { cursor: pointer; }
+  .data-table tbody tr.clickable:hover td { background: var(--color-canvas); }
+
+  .filter-chip {
+    border-radius: 9999px;
+    border: 1px solid var(--color-line);
+    background: var(--color-surface);
+    padding: 0.375rem 0.875rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--color-ink-soft);
+    transition: all 0.15s ease;
+  }
+  .filter-chip:hover { color: var(--color-ink); }
+  .filter-chip.active {
+    background: var(--brand-primary);
+    border-color: var(--brand-primary);
+    color: #fff;
+  }
+}

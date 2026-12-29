@@ -110,4 +110,32 @@ drogon::Task<drogon::HttpResponsePtr> AuthCtrl::logout(drogon::HttpRequestPtr /*
     co_return api::successResponse(d);
 }
 
+drogon::Task<drogon::HttpResponsePtr> AuthCtrl::changePassword(
+    drogon::HttpRequestPtr req) {
+    try {
+        const auto ctx = auth::identityFromRequest(req);
+        if (ctx.subjectId.empty()) {
+            throw ApiError::unauthorized("unauthorized",
+                                         "Authentication required");
+        }
+        const auto body = jsonBody(req);
+        const std::string currentPassword = reqString(body, "currentPassword");
+        const std::string newPassword = reqString(body, "newPassword");
+        if (currentPassword.empty() || newPassword.empty()) {
+            throw ApiError::badRequest(
+                "invalid_request", "currentPassword and newPassword are required");
+        }
+        co_await auth::changePassword(ctx, currentPassword, newPassword);
+        Json::Value d;
+        d["changed"] = true;
+        co_return api::successResponse(d);
+    } catch (const ApiError& e) {
+        co_return api::errorResponse(e);
+    } catch (const std::exception& e) {
+        LOG_ERROR << "AuthCtrl::changePassword failed: " << e.what();
+        co_return api::errorResponse(ApiError::unavailable(
+            "auth_unavailable", "Password change failed"));
+    }
+}
+
 }  // namespace magmapay

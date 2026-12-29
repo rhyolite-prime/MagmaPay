@@ -10,6 +10,7 @@ useHead({ title: 'Sign in' })
 interface LoginChallenge {
   requiresTwoFactorAuth: boolean
   challengeId?: string
+  expiresIn?: number
   enrollmentRequired?: boolean
   secret?: string
   issuer?: string
@@ -49,6 +50,54 @@ const groupedSecret = computed(() => {
   return secret.replace(/(.{4})/g, '$1 ').trim()
 })
 
+// Enrollment QR (first sign-in only): rendered client-side from the
+// otpauth URI; the secret itself never leaves this page's memory.
+const qrDataUrl = ref('')
+watch(otpauthUri, async (uri) => {
+  qrDataUrl.value = ''
+  if (!uri || !import.meta.client) return
+  try {
+    const { default: QRCode } = await import('qrcode')
+    qrDataUrl.value = await QRCode.toDataURL(uri, { width: 224, margin: 1 })
+  } catch {
+    qrDataUrl.value = ''
+  }
+})
+
+// Challenge countdown (backend TTL is 300s): when it lapses the challenge
+// is dead server-side too, so bounce back to credentials with a message.
+const secondsLeft = ref(0)
+let countdownTimer: ReturnType<typeof setInterval> | null = null
+
+function stopCountdown() {
+  if (countdownTimer) {
+    clearInterval(countdownTimer)
+    countdownTimer = null
+  }
+}
+
+function startCountdown(seconds: number) {
+  stopCountdown()
+  secondsLeft.value = seconds
+  countdownTimer = setInterval(() => {
+    secondsLeft.value -= 1
+    if (secondsLeft.value <= 0) {
+      stopCountdown()
+      error.value = 'That sign-in attempt expired. Please sign in again.'
+      backToCredentials(true)
+    }
+  }, 1000)
+}
+
+const countdownLabel = computed(() => {
+  const total = Math.max(0, secondsLeft.value)
+  const mm = Math.floor(total / 60)
+  const ss = String(total % 60).padStart(2, '0')
+  return `${mm}:${ss}`
+})
+
+onBeforeUnmount(stopCountdown)
+
 function friendlyError(err: unknown): string {
   const data = (err as { data?: { error?: { code?: string; message?: string } } })?.data
   const codeValue = data?.error?.code
@@ -76,6 +125,7 @@ async function submitCredentials() {
     if (res.data?.requiresTwoFactorAuth) {
       challenge.value = res.data
       step.value = 'totp'
+      startCountdown(res.data.expiresIn ?? 300)
     } else {
       await router.push('/')
     }
@@ -104,11 +154,13 @@ async function submitCode() {
   }
 }
 
-function backToCredentials() {
+function backToCredentials(keepError = false) {
+  stopCountdown()
+  secondsLeft.value = 0
   step.value = 'credentials'
   challenge.value = null
   code.value = ''
-  error.value = ''
+  if (!keepError) error.value = ''
 }
 </script>
 
@@ -171,11 +223,18 @@ function backToCredentials() {
       <div v-if="challenge?.enrollmentRequired" class="rounded-lg border border-line bg-surface px-3.5 py-3 text-xs leading-relaxed text-ink-soft">
         <p class="font-semibold text-ink">Set up your authenticator app</p>
         <p class="mt-1">
-          Add this secret manually (issuer: <span class="font-mono">{{ challenge.issuer }}</span>),
-          then enter the 6-digit code it shows. This secret is shown only once.
+          Scan the QR code with your authenticator app (issuer:
+          <span class="font-mono">{{ challenge.issuer }}</span>), then enter the 6-digit code it
+          shows. This secret is shown only once — finish setup within
+          <span class="font-semibold text-ink">{{ countdownLabel }}</span>.
         </p>
-        <p class="mt-2 font-mono text-sm tracking-wider text-ink">{{ groupedSecret }}</p>
-        <p class="mt-1 break-all font-mono text-[10px] text-ink-faint">{{ otpauthUri }}</p>
+        <div v-if="qrDataUrl" class="mt-3 flex justify-center">
+          <img :src="qrDataUrl" alt="Authenticator enrollment QR code" class="h-44 w-44 rounded-lg border border-line bg-white p-1" />
+        </div>
+        <p class="mt-3">
+          Can't scan it? Enter this key manually:
+        </p>
+        <p class="mt-1 font-mono text-sm tracking-wider text-ink">{{ groupedSecret }}</p>
       </div>
 
       <div>
@@ -194,6 +253,10 @@ function backToCredentials() {
         />
       </div>
 
+      <p class="text-center text-[11px] text-ink-faint">
+        Code expires in <span class="font-semibold text-ink-soft">{{ countdownLabel }}</span>
+      </p>
+
       <button
         type="submit"
         :disabled="busy || code.length !== 6"
@@ -205,7 +268,7 @@ function backToCredentials() {
       <button
         type="button"
         class="w-full text-center text-xs font-medium text-ink-soft underline-offset-2 hover:underline"
-        @click="backToCredentials"
+        @click="backToCredentials()"
       >
         Back to sign-in
       </button>
@@ -215,7 +278,7 @@ function backToCredentials() {
       {{ error }}
     </p>
     <p class="mt-4 text-center text-xs text-ink-faint">
-      Next step after sign-in: authenticator verification (QR enrollment on first sign-in).
+      No session is issued until your authenticator code verifies (Spec §12.1.1).
     </p>
   </div>
 </template>
