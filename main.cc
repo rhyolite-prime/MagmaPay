@@ -1,6 +1,7 @@
 #include <drogon/drogon.h>
 #include "core/auth/AuthService.h"
 #include "gateways/registry/GatewayRegistry.h"
+#include "core/payments/PaymentService.h"
 #include <filesystem>
 #include <iostream>
 
@@ -24,9 +25,9 @@ int main() {
                   << std::endl;
         drogon::app().addListener("0.0.0.0", 5555);
     }
-    // Hourly housekeeping: purge expired TOTP challenges and rate-limit
-    // windows (AuthService::cleanupExpiredTotp, Phase 1). Failures are
-    // logged and retried next hour; never fatal to the process.
+    // Hourly housekeeping: purge expired TOTP challenges/rate-limit windows
+    // (Phase 1) and expire stale pending payments (Phase 3, FR-4.4).
+    // Failures are logged and retried next hour; never fatal.
     drogon::app().getLoop()->runEvery(3600.0, []() {
         drogon::async_run([]() -> drogon::Task<void> {
             try {
@@ -35,6 +36,13 @@ int main() {
                 LOG_ERROR << "TOTP cleanup failed: " << e.what();
             } catch (...) {
                 LOG_ERROR << "TOTP cleanup failed with unknown error";
+            }
+            try {
+                co_await magmapay::payments::expireStalePayments(1800);
+            } catch (const std::exception& e) {
+                LOG_ERROR << "Payment expiry sweep failed: " << e.what();
+            } catch (...) {
+                LOG_ERROR << "Payment expiry sweep failed with unknown error";
             }
         });
     });

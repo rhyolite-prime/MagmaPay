@@ -322,6 +322,27 @@ flows through the normalizer. No core change needed to add the next rail.
 **Goal:** End-to-end collection: merchant creates a payment, customer pays via
 MTN, wallet is credited, event fired.
 
+**Status:** implemented in the repo — `PaymentService` (idempotent
+create-then-route inflow with request-hash replay/conflict handling; success
+posting credits pending — or available when the settlement due instant is
+already reached — with `rail_float`/`customer_wallet`/`fee_income` ledger
+lines, gateway `fee_bps` fee, `settlement_due_at` from the most-specific
+`settlement_policy` (interval/daily-cutoff/cron evaluator), and a
+transactional-outbox `payment.succeeded` event), `PaymentCtrl`
+(POST/GET/list), signature-verified `WebhookCtrl` at `POST /webhooks/{gateway}`
+(duplicate-safe via row-locked status transitions; MTN correlation falls back
+from reference-id to `externalId`=idempotency key), hourly pending-expiry
+sweep (30 min TTL, late success can still credit), migration 004 (outbox +
+payment columns + default 2h policy seed), and unit tests for fee/settlement
+math against independently computed vectors. Event emission is the outbox
+table (drained to merchant webhooks/notifications in Phase 7); the event
+bus is therefore stubbed as designed. Validation: migration 001→004
+up/down cycle on real PostgreSQL incl. dedupe-key and FK behaviour. **Not
+yet validated:** C++ compile (CI gate, no toolchain here) and live-rail
+sandbox flows (MTN/Hubtel webhooks fail closed until a callback secret is
+configured — Phase 6 ingress hardening adds IP allowlisting + status
+recheck workers).
+
 **Tasks**
 - `PaymentCtrl` POST/GET (FR-4.1–4.3); idempotency key.
 - Webhook ingress `WebhookCtrl`/`POST /webhooks/{gateway}` (FR-1.10, FR-10.2):

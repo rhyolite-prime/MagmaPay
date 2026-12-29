@@ -51,12 +51,14 @@ std::vector<std::shared_ptr<GatewayAdapter>> GatewayRouter::rank(
     return filtered;
 }
 
-drogon::Task<InflowResult> GatewayRouter::executeInflow(const InflowRequest& req) {
+drogon::Task<InflowResult> GatewayRouter::executeInflow(
+    const InflowRequest& req, const std::string& preferred_gateway) {
     RouteRequest route;
     route.capability = GatewayCapability::Collect;
     route.direction = Direction::In;
     route.currency = req.currency;
     route.amount_minor = req.amount_minor;
+    route.preferred_gateway = preferred_gateway;
     const auto candidates = rank(route);
     if (candidates.empty()) {
         throw GatewayError("no_route",
@@ -69,6 +71,7 @@ drogon::Task<InflowResult> GatewayRouter::executeInflow(const InflowRequest& req
         const std::string id = adapter->config().id;
         try {
             auto result = co_await adapter->initiateInflow(req);
+            result.gateway_id = id;
             registry_.recordOutcome(id, true);
             co_return result;
         } catch (const GatewayError& e) {
@@ -100,6 +103,7 @@ drogon::Task<PayoutResult> GatewayRouter::executePayout(
         const std::string id = adapter->config().id;
         try {
             auto result = co_await adapter->initiatePayout(req);
+            result.gateway_id = id;
             registry_.recordOutcome(id, true);
             co_return result;
         } catch (const GatewayError& e) {

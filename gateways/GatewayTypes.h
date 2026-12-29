@@ -166,6 +166,7 @@ struct InflowRequest {
 };
 
 struct InflowResult {
+    std::string gateway_id;       // set by the router: rail that produced this
     std::string external_ref;     // provider transaction reference
     std::string instruction;      // checkout URL / USSD string / bank details
     CanonicalStatus status = CanonicalStatus::Pending;
@@ -186,6 +187,7 @@ struct PayoutRequest {
 };
 
 struct PayoutResult {
+    std::string gateway_id;       // set by the router: rail that produced this
     std::string external_ref;
     CanonicalStatus status = CanonicalStatus::Pending;
 };

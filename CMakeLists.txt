@@ -67,6 +67,7 @@ aux_source_directory(gateways/mock MOCK_GATEWAY_SRC)
 aux_source_directory(core/auth AUTH_SRC)
 aux_source_directory(core/http HTTP_CORE_SRC)
 aux_source_directory(core/merchants MERCHANT_SRC)
+aux_source_directory(core/payments PAYMENT_SRC)
 aux_source_directory(core/ledger LEDGER_SRC)
 # core/db and core/http are header-only beyond the aux glob above
 
@@ -101,7 +102,8 @@ target_sources(${PROJECT_NAME}
                ${MERCHANT_SRC}
                ${LEDGER_SRC}
                ${MTN_GATEWAY_SRC}
-               ${MOCK_GATEWAY_SRC})
+               ${MOCK_GATEWAY_SRC}
+               ${PAYMENT_SRC})
 # ##############################################################################
 # uncomment the following line for dynamically loading views
 # set_property(TARGET ${PROJECT_NAME} PROPERTY ENABLE_EXPORTS ON)

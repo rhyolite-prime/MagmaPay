@@ -31,7 +31,8 @@ public:
 
     std::vector<std::shared_ptr<GatewayAdapter>> rank(const RouteRequest& req) const;
 
-    drogon::Task<InflowResult> executeInflow(const InflowRequest& req);
+    drogon::Task<InflowResult> executeInflow(
+        const InflowRequest& req, const std::string& preferred_gateway = "");
     drogon::Task<PayoutResult> executePayout(const PayoutRequest& req,
                                              GatewayCapability capability);
     drogon::Task<StatusResult> executeStatusCheck(const std::string& gateway_id,

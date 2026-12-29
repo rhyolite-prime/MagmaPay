@@ -37,6 +37,9 @@ struct ApiError : public std::exception {
     static ApiError tooMany(const std::string& code, const std::string& msg) {
         return {drogon::k429TooManyRequests, code, msg};
     }
+    static ApiError badGateway(const std::string& code, const std::string& msg) {
+        return {drogon::k502BadGateway, code, msg};
+    }
     static ApiError unavailable(const std::string& code, const std::string& msg) {
         return {drogon::k503ServiceUnavailable, code, msg};
     }
