@@ -39,6 +39,10 @@ add_executable(${PROJECT_NAME} main.${DEFAULT_SOURCE_EXTENSION})
 find_package(Drogon CONFIG REQUIRED)
 target_link_libraries(${PROJECT_NAME} PRIVATE Drogon::Drogon)
 
+# Crypto (SHA-256/HMAC/PBKDF2/AES-GCM in core/auth)
+find_package(OpenSSL REQUIRED)
+target_link_libraries(${PROJECT_NAME} PRIVATE OpenSSL::Crypto)
+
 # ##############################################################################
 
 if (CMAKE_CXX_STANDARD LESS 17)
@@ -53,6 +57,16 @@ aux_source_directory(controllers CTL_SRC)
 aux_source_directory(filters FILTER_SRC)
 aux_source_directory(plugins PLUGIN_SRC)
 aux_source_directory(models MODEL_SRC)
+aux_source_directory(core CORE_SRC)
+aux_source_directory(workers WORKER_SRC)
+aux_source_directory(integrations INTEGRATION_SRC)
+aux_source_directory(gateways GATEWAY_SRC)
+aux_source_directory(gateways/registry GATEWAY_REGISTRY_SRC)
+aux_source_directory(core/auth AUTH_SRC)
+aux_source_directory(core/http HTTP_CORE_SRC)
+aux_source_directory(core/merchants MERCHANT_SRC)
+aux_source_directory(core/ledger LEDGER_SRC)
+# core/db and core/http are header-only beyond the aux glob above
 
 drogon_create_views(${PROJECT_NAME} ${CMAKE_CURRENT_SOURCE_DIR}/views
                     ${CMAKE_CURRENT_BINARY_DIR})
@@ -66,14 +80,24 @@ drogon_create_views(${PROJECT_NAME} ${CMAKE_CURRENT_SOURCE_DIR}/views
 
 target_include_directories(${PROJECT_NAME}
                            PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-                                   ${CMAKE_CURRENT_SOURCE_DIR}/models)
+                                   ${CMAKE_CURRENT_SOURCE_DIR}/models
+                                   ${CMAKE_CURRENT_SOURCE_DIR}/gateways)
 target_sources(${PROJECT_NAME}
                PRIVATE
                ${SRC_DIR}
                ${CTL_SRC}
                ${FILTER_SRC}
                ${PLUGIN_SRC}
-               ${MODEL_SRC})
+               ${MODEL_SRC}
+               ${CORE_SRC}
+               ${WORKER_SRC}
+               ${INTEGRATION_SRC}
+               ${GATEWAY_SRC}
+               ${GATEWAY_REGISTRY_SRC}
+               ${AUTH_SRC}
+               ${HTTP_CORE_SRC}
+               ${MERCHANT_SRC}
+               ${LEDGER_SRC})
 # ##############################################################################
 # uncomment the following line for dynamically loading views
 # set_property(TARGET ${PROJECT_NAME} PROPERTY ENABLE_EXPORTS ON)

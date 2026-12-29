@@ -1,0 +1,232 @@
+#include "MerchantService.h"
+#include "../auth/Crypto.h"
+#include "../auth/PasswordHasher.h"
+#include "../db/TransactionUtil.h"
+#include "../http/ServiceError.h"
+#include <drogon/drogon.h>
+#include <cctype>
+
+namespace magmapay::merchants {
+namespace {
+
+std::string fieldStr(const drogon::orm::Field& f) {
+    return f.isNull() ? std::string{} : f.as<std::string>();
+}
+
+std::string normalizeLower(std::string s, bool stripSpaces) {
+    std::string out;
+    for (unsigned char c : s) {
+        if (stripSpaces && std::isspace(c)) continue;
+        out.push_back(static_cast<char>(std::tolower(c)));
+    }
+    return out;
+}
+
+bool isUniqueViolation(const std::exception& e) {
+    const std::string msg = e.what();
+    return msg.find("duplicate key") != std::string::npos ||
+           msg.find("unique") != std::string::npos;
+}
+
+Json::Value rowToJson(const drogon::orm::Row& row) {
+    Json::Value j;
+    j["id"] = fieldStr(row["id"]);
+    j["merchantCode"] = fieldStr(row["merchant_code"]);
+    j["legalName"] = fieldStr(row["legal_name"]);
+    j["tier"] = fieldStr(row["tier"]);
+    j["kycStatus"] = fieldStr(row["kyc_status"]);
+    j["riskLevel"] = fieldStr(row["risk_level"]);
+    j["status"] = fieldStr(row["status"]);
+    j["defaultCurrency"] = fieldStr(row["default_currency"]);
+    j["requireTotp"] = row["require_totp"].as<bool>();
+    j["createdAt"] = fieldStr(row["created_at"]);
+    j["updatedAt"] = fieldStr(row["updated_at"]);
+    return j;
+}
+
+constexpr const char* kMerchantCols =
+    "id::text AS id, merchant_code, legal_name, tier, kyc_status, risk_level,"
+    " status, default_currency, require_totp, created_at::text AS created_at,"
+    " updated_at::text AS updated_at";
+
+auto requireDb() {
+    auto db = drogon::app().getDbClient();
+    if (!db) {
+        throw ApiError::unavailable("merchant_unavailable",
+                                    "Merchant service unavailable");
+    }
+    return db;
+}
+
+}  // namespace
+
+drogon::Task<CreateMerchantResult> createMerchant(CreateMerchantRequest req) {
+    req.merchantCode = normalizeLower(std::move(req.merchantCode), true);
+    req.adminEmail = normalizeLower(std::move(req.adminEmail), true);
+    if (req.merchantCode.size() < 3 || req.merchantCode.size() > 64 ||
+        req.merchantCode.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") !=
+            std::string::npos) {
+        throw ApiError::badRequest(
+            "invalid_merchant_code",
+            "merchantCode must be 3-64 chars of [a-z0-9_-]");
+    }
+    if (req.legalName.empty()) {
+        throw ApiError::badRequest("invalid_request", "legalName is required");
+    }
+    if (req.tier.empty()) req.tier = "registered_company";
+    if (req.tier != "individual" && req.tier != "sole_proprietor" &&
+        req.tier != "registered_company") {
+        throw ApiError::badRequest("invalid_tier", "Unknown merchant tier");
+    }
+    if (req.riskLevel.empty()) req.riskLevel = "medium";
+    if (req.riskLevel != "low" && req.riskLevel != "medium" &&
+        req.riskLevel != "high") {
+        throw ApiError::badRequest("invalid_risk_level", "Unknown risk level");
+    }
+    if (req.adminEmail.find('@') == std::string::npos) {
+        throw ApiError::badRequest("invalid_email", "adminEmail must be an email");
+    }
+    CreateMerchantResult result;
+    std::string adminPassword = req.adminPassword;
+    if (adminPassword.empty()) {
+        adminPassword = crypto::randomHex(9);  // 18 chars, returned once
+        result.temporaryPassword = adminPassword;
+    } else if (adminPassword.size() < 8) {
+        throw ApiError::badRequest("weak_password",
+                                   "adminPassword must be at least 8 characters");
+    }
+    const std::string passwordHash = auth::hashPassword(adminPassword);
+
+    auto db = requireDb();
+    auto tx = co_await db->newTransactionCoro();
+    try {
+        auto rows = co_await tx->execSqlCoro(
+            "INSERT INTO merchant (merchant_code, legal_name, tier, kyc_status,"
+            " risk_level, status, require_totp) VALUES ($1,$2,$3,'draft',$4,'pending',$5)"
+            " RETURNING " +
+                std::string(kMerchantCols),
+            req.merchantCode, req.legalName, req.tier, req.riskLevel, req.requireTotp);
+        const std::string merchantId = fieldStr(rows[0]["id"]);
+        result.merchant = rowToJson(rows[0]);
+        co_await tx->execSqlCoro(
+            "INSERT INTO wallet (merchant_id, currency) VALUES ($1::uuid, 'GHS')",
+            merchantId);
+        co_await tx->execSqlCoro(
+            "INSERT INTO merchant_user (merchant_id, email, role, status, password_hash)"
+            " VALUES ($1::uuid, $2, 'admin', 'active', $3)",
+            merchantId, req.adminEmail, passwordHash);
+        if (!(co_await db::CommitTransaction{tx})) {
+            throw ApiError::unavailable("merchant_unavailable",
+                                        "Merchant creation could not commit");
+        }
+        co_return result;
+    } catch (const ApiError&) {
+        throw;
+    } catch (const drogon::orm::DrogonDbException& e) {
+        tx->rollback();
+        if (isUniqueViolation(e)) {
+            throw ApiError::conflict(
+                "merchant_exists",
+                "A merchant with this code or admin email already exists");
+        }
+        LOG_ERROR << "createMerchant failed: " << e.what();
+        throw ApiError::unavailable("merchant_unavailable",
+                                    "Merchant service unavailable");
+    }
+}
+
+drogon::Task<Json::Value> getMerchant(const std::string& merchantId) {
+    auto db = requireDb();
+    try {
+        auto rows = co_await db->execSqlCoro(
+            std::string("SELECT ") + kMerchantCols +
+                " FROM merchant WHERE id = $1::uuid",
+            merchantId);
+        if (rows.empty()) {
+            throw ApiError::notFound("merchant_not_found", "Merchant not found");
+        }
+        co_return rowToJson(rows[0]);
+    } catch (const ApiError&) {
+        throw;
+    } catch (const std::exception& e) {
+        LOG_ERROR << "getMerchant failed: " << e.what();
+        throw ApiError::unavailable("merchant_unavailable",
+                                    "Merchant service unavailable");
+    }
+}
+
+drogon::Task<Json::Value> listMerchants(int limit, const std::string& cursorTs,
+                                        const std::string& cursorId) {
+    if (limit < 1) limit = 1;
+    if (limit > 200) limit = 200;
+    auto db = requireDb();
+    try {
+        auto rows = co_await db->execSqlCoro(
+            std::string("SELECT ") + kMerchantCols +
+                " FROM merchant"
+                " WHERE ($1 = '' OR (created_at, id) < ($1::timestamptz, $2::uuid))"
+                " ORDER BY created_at DESC, id DESC LIMIT $3",
+            cursorTs, cursorId, limit + 1);
+        Json::Value items(Json::arrayValue);
+        const bool hasMore = static_cast<int>(rows.size()) > limit;
+        const int take = hasMore ? limit : static_cast<int>(rows.size());
+        for (int i = 0; i < take; ++i) items.append(rowToJson(rows[i]));
+        Json::Value out;
+        out["items"] = items;
+        if (hasMore && take > 0) {
+            Json::Value cursor;
+            cursor["createdAt"] = fieldStr(rows[take - 1]["created_at"]);
+            cursor["id"] = fieldStr(rows[take - 1]["id"]);
+            out["nextCursor"] = cursor;
+        } else {
+            out["nextCursor"] = Json::nullValue;
+        }
+        co_return out;
+    } catch (const ApiError&) {
+        throw;
+    } catch (const std::exception& e) {
+        LOG_ERROR << "listMerchants failed: " << e.what();
+        throw ApiError::unavailable("merchant_unavailable",
+                                    "Merchant service unavailable");
+    }
+}
+
+drogon::Task<Json::Value> setMerchantStatus(const std::string& merchantId,
+                                            const std::string& status,
+                                            const std::string& kycStatus) {
+    if (!status.empty() && status != "pending" && status != "active" &&
+        status != "suspended" && status != "terminated") {
+        throw ApiError::badRequest("invalid_status", "Unknown merchant status");
+    }
+    if (!kycStatus.empty() && kycStatus != "draft" && kycStatus != "submitted" &&
+        kycStatus != "under_review" && kycStatus != "approved" &&
+        kycStatus != "rejected" && kycStatus != "suspended") {
+        throw ApiError::badRequest("invalid_kyc_status", "Unknown KYC status");
+    }
+    if (status.empty() && kycStatus.empty()) {
+        throw ApiError::badRequest("invalid_request",
+                                   "status or kycStatus is required");
+    }
+    auto db = requireDb();
+    try {
+        auto rows = co_await db->execSqlCoro(
+            "UPDATE merchant SET"
+            " status = CASE WHEN $2 = '' THEN status ELSE $2 END,"
+            " kyc_status = CASE WHEN $3 = '' THEN kyc_status ELSE $3 END"
+            " WHERE id = $1::uuid RETURNING " +
+                std::string(kMerchantCols),
+            merchantId, status, kycStatus);
+        if (rows.empty()) {
+            throw ApiError::notFound("merchant_not_found", "Merchant not found");
+        }
+        co_return rowToJson(rows[0]);
+    } catch (const ApiError&) {
+        throw;
+    } catch (const std::exception& e) {
+        LOG_ERROR << "setMerchantStatus failed: " << e.what();
+        throw ApiError::unavailable("merchant_unavailable",
+                                    "Merchant service unavailable");
+    }
+}
+
+}  // namespace magmapay::merchants

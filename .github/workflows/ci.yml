@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    container: drogonframework/drogon:latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: magmapay
+          POSTGRES_USER: magmapay
+          POSTGRES_PASSWORD: magmapay
+        options: >-
+          --health-cmd "pg_isready -U magmapay -d magmapay"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+        ports:
+          - 5432:5432
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+        ports:
+          - 6379:6379
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Apply Phase 0 migration
+        run: |
+          apt-get update -qq && apt-get install -y -qq postgresql-client curl
+          PGPASSWORD=magmapay psql -h postgres -U magmapay -d magmapay \
+            -v ON_ERROR_STOP=1 -f migrations/001_foundation.sql
+
+      - name: Build
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j"$(nproc)"
+
+      - name: Unit tests
+        run: ./build/test/MagmaPay_test
+
+      - name: Smoke test /healthz and /readyz
+        run: |
+          cp config.docker.json config.json
+          ./build/MagmaPay &
+          APP_PID=$!
+          trap "kill $APP_PID || true" EXIT
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:5555/healthz && break || sleep 1
+          done
+          curl -fsS http://127.0.0.1:5555/readyz
+          curl -fsS http://127.0.0.1:5555/metrics >/dev/null
+
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t magmapay:ci .

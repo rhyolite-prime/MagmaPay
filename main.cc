@@ -1,11 +1,43 @@
 #include <drogon/drogon.h>
+#include "core/auth/AuthService.h"
+#include <filesystem>
+#include <iostream>
+
 int main() {
-    //Set HTTP listener address and port
-    drogon::app().addListener("0.0.0.0", 5555);
-    //Load config file
-    //drogon::app().loadConfigFile("../config.json");
-    //drogon::app().loadConfigFile("../config.yaml");
-    //Run HTTP framework,the method will block in the internal event loop
+    // Load config from the working directory (repo root / container layout)
+    // or from the parent directory (running out of build/).
+    // config.json is canonical; config.docker.json is the compose variant
+    // (service-name hosts) and is bind-mounted as config.json in containers.
+    bool loaded = false;
+    for (const char* path : {"config.json", "../config.json",
+                             "config.docker.json", "../config.docker.json"}) {
+        if (std::filesystem::exists(path)) {
+            drogon::app().loadConfigFile(path);
+            loaded = true;
+            break;
+        }
+    }
+    if (!loaded) {
+        std::cerr << "Warning: no config file found; falling back to built-in "
+                     "listener on 0.0.0.0:5555"
+                  << std::endl;
+        drogon::app().addListener("0.0.0.0", 5555);
+    }
+    // Hourly housekeeping: purge expired TOTP challenges and rate-limit
+    // windows (AuthService::cleanupExpiredTotp, Phase 1). Failures are
+    // logged and retried next hour; never fatal to the process.
+    drogon::app().getLoop()->runEvery(3600.0, []() {
+        drogon::async_run([]() -> drogon::Task<void> {
+            try {
+                co_await magmapay::auth::cleanupExpiredTotp();
+            } catch (const std::exception& e) {
+                LOG_ERROR << "TOTP cleanup failed: " << e.what();
+            } catch (...) {
+                LOG_ERROR << "TOTP cleanup failed with unknown error";
+            }
+        });
+    });
+    // Run HTTP framework; this blocks in the internal event loop.
     drogon::app().run();
     return 0;
 }

@@ -8,18 +8,20 @@
     //port: server port, 5432 by default;
     "port": 5432,
     //dbname: Database name;
-    "dbname": "MagmaPay",
+    "dbname": "magmapay",
     //schema: valid for postgreSQL, "public" by default;
     "schema": "public",
     //user: User name
-    "user": "postgres",
+    "user": "magmapay",
     //password or passwd: Password
-    "password": "postgres",
+    "password": "magmapay",
     //client_encoding: The character set used by drogon_ctl. it is empty string by default which 
     //means use the default character set.
     //"client_encoding": "",
     //table: An array of tables to be modelized. if the array is empty, all revealed tables are modelized.
-    "tables": [],
+    "tables": ["merchant", "merchant_user", "wallet", "ledger_entry", "transaction",
+               "gateway", "settlement_policy", "settlement_batch",
+               "safeguarding_account"],
     //convert: the value can be changed by a function call before it is stored into database or
     //after it is read from database
     "convert": {
