@@ -49,14 +49,18 @@ jobs:
       - name: Smoke test /healthz and /readyz
         run: |
           cp config.docker.json config.json
+          # config.docker.json targets the compose PgBouncer (pgbouncer:6432);
+          # CI has no PgBouncer service, so point the app at the postgres
+          # service directly (the PgBouncer path is exercised by compose).
+          sed -i 's/"host": "pgbouncer"/"host": "postgres"/; s/"port": 6432/"port": 5432/' config.json
           ./build/MagmaPay &
           APP_PID=$!
           trap "kill $APP_PID || true" EXIT
           for i in $(seq 1 30); do
-            curl -fsS http://127.0.0.1:5555/healthz && break || sleep 1
+            curl -fsS --max-time 3 http://127.0.0.1:5555/healthz && break || sleep 1
           done
-          curl -fsS http://127.0.0.1:5555/readyz
-          curl -fsS http://127.0.0.1:5555/metrics >/dev/null
+          curl -fsS --max-time 10 http://127.0.0.1:5555/readyz
+          curl -fsS --max-time 10 http://127.0.0.1:5555/metrics >/dev/null
 
 
   frontend:
