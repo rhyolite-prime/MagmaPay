@@ -10,14 +10,19 @@ webhooks, reports/statements and ERP exports — behind a merchant portal.
 - Build roadmap: [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)
 - Gateway adapters: [`gateways/README.md`](gateways/README.md)
 
-**Status: Phase 6 (Reconciliation, Settlement & Reporting) implemented** on
-top of Phases 0–5: Nuxt 4 portal (dashboard, transactions, payouts, internal
-transfers, statements, settlements, reconciliation, team & roles, system logs,
-settings) behind a same-origin BFF; settlement-policy admin + idempotent batch
-engine with safeguarding verification, rail statement ingestion/auto-match with
-break workflow, FR-12 reports (cash flow, fees, settlement, volume; JSON/CSV),
-and an append-only audit trail. Later phases are tracked in the implementation
-plan.
+**Status: Phase 7 (API Keys, Webhooks-out & ERP Integrations) implemented** on
+top of Phases 0–6: Nuxt 4 portal (dashboard, transactions, payouts, internal
+transfers, statements, settlements, reconciliation, team & roles, API keys,
+webhooks, ERP integrations, system logs, settings) behind a same-origin BFF;
+scoped hashed API keys (SHA-256 at rest, publishable read-only keys, rate
+limits, step-up-TOTP lifecycle) authenticated in `AuthFilter` and scope-checked
+in `RbacFilter`; HMAC-signed merchant webhooks fanned out from the outbox with
+retry/backoff, dead-lettering and replay; ERP connectors (generic/Odoo/
+QuickBooks/Sage) with field mapping, pull/push sync and JSON/CSV/GL exports.
+Earlier: settlement-policy admin + idempotent batch engine with safeguarding
+verification, rail statement ingestion/auto-match with break workflow, FR-12
+reports and an append-only audit trail. Later phases are tracked in the
+implementation plan.
 
 ## Stack
 
@@ -38,7 +43,8 @@ psql "postgres://magmapay:magmapay@127.0.0.1:5432/magmapay" \
                     -f migrations/003_gateway_seeds.sql \
                     -f migrations/004_phase3_inflow.sql \
                     -f migrations/005_phase4_payouts.sql \
-                    -f migrations/006_phase6_settlement_recon_audit.sql
+                    -f migrations/006_phase6_settlement_recon_audit.sql \
+                    -f migrations/007_phase7_apikeys_webhooks_erp.sql
 docker compose --profile app up --build   # API :5555, portal :3000
 curl localhost:5555/healthz
 curl localhost:5555/readyz
@@ -114,11 +120,11 @@ npm run typecheck && npm run build
 ```
 controllers/        HTTP controllers (/healthz, auth, merchants, ledger, balance, transactions)
 filters/ plugins/   AuthFilter/TenantFilter/RbacFilter; plugins (later phases)
-core/               auth (JWT/TOTP/passwords), ledger engine, merchants, http envelope, db tx utils
+core/               auth (JWT/TOTP/passwords/API keys), ledger engine, merchants, webhooks, http envelope, db tx utils
 gateways/           rail adapters: contract + Paystack/Flutterwave/Hubtel stubs
 workers/            async jobs (payouts, recon, settlement scheduler)
-integrations/       ERP, KYC, screening connectors
-migrations/         versioned SQL, 001–006 (+ rollbacks)
+integrations/       ERP adapters (generic/Odoo/QuickBooks/Sage); KYC, screening connectors (later)
+migrations/         versioned SQL, 001–007 (+ rollbacks)
 models/             Drogon ORM model config (models/model.json)
 frontend/           Nuxt merchant portal (BusinessDesk design scheme)
 test/               Drogon test harness + unit tests

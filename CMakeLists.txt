@@ -76,6 +76,8 @@ aux_source_directory(core/portal PORTAL_SRC)
 aux_source_directory(core/settlement SETTLEMENT_SRC)
 aux_source_directory(core/reporting REPORTING_SRC)
 aux_source_directory(core/audit AUDIT_SRC)
+aux_source_directory(core/webhooks WEBHOOK_SRC)
+aux_source_directory(integrations/erp ERP_SRC)
 # core/db and core/http are header-only beyond the aux glob above
 
 drogon_create_views(${PROJECT_NAME} ${CMAKE_CURRENT_SOURCE_DIR}/views
@@ -112,6 +114,8 @@ target_sources(${PROJECT_NAME}
                ${SETTLEMENT_SRC}
                ${REPORTING_SRC}
                ${AUDIT_SRC}
+               ${WEBHOOK_SRC}
+               ${ERP_SRC}
                ${MTN_GATEWAY_SRC}
                ${MOCK_GATEWAY_SRC}
                ${PAYSTACK_GATEWAY_SRC}

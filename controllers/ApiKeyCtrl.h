@@ -4,10 +4,11 @@
 
 namespace magmapay {
 
-// Merchant API keys (FR-8). STUB until the FR-8 phase: the routes exist so
-// the portal can render the section, and return a stable 501 envelope
-// rather than pretending keys were created. Real key issuance (hashed
-// storage, scopes, rotation) lands with the API-key program in Phase 7.
+// Merchant API keys (FR-8, Phase 7): full lifecycle — create (secret shown
+// once), list (prefix + last-4 only), revoke, rotate. Management requires a
+// portal JWT (merchant admin / platform operator); API-key actors are
+// denied in RbacFilter. Sensitive actions require step-up TOTP when the
+// acting user is enrolled (Spec §12.1).
 class ApiKeyCtrl : public drogon::HttpController<ApiKeyCtrl> {
 public:
     METHOD_LIST_BEGIN
@@ -15,10 +16,18 @@ public:
                   "TenantFilter", "RbacFilter");
     ADD_METHOD_TO(ApiKeyCtrl::create, "/v1/api-keys", drogon::Post,
                   "AuthFilter", "TenantFilter", "RbacFilter");
+    ADD_METHOD_TO(ApiKeyCtrl::revoke, "/v1/api-keys/{1}", drogon::Delete,
+                  "AuthFilter", "TenantFilter", "RbacFilter");
+    ADD_METHOD_TO(ApiKeyCtrl::rotate, "/v1/api-keys/{1}/rotate", drogon::Post,
+                  "AuthFilter", "TenantFilter", "RbacFilter");
     METHOD_LIST_END
 
     drogon::Task<drogon::HttpResponsePtr> list(drogon::HttpRequestPtr req);
     drogon::Task<drogon::HttpResponsePtr> create(drogon::HttpRequestPtr req);
+    drogon::Task<drogon::HttpResponsePtr> revoke(drogon::HttpRequestPtr req,
+                                                 std::string keyId);
+    drogon::Task<drogon::HttpResponsePtr> rotate(drogon::HttpRequestPtr req,
+                                                 std::string keyId);
 };
 
 }  // namespace magmapay

@@ -48,6 +48,13 @@ const FRIENDLY: Record<string, string> = {
   not_implemented: 'This feature is not available yet.',
   upstream_unavailable: 'Payments service unavailable. Please try again shortly.',
   ledger_unavailable: 'Ledger service unavailable. Please try again shortly.',
+  totp_required: 'Enter your authenticator code to confirm this action.',
+  invalid_totp: 'That authenticator code is incorrect or has expired.',
+  invalid_scope: 'One of the selected scopes is not allowed for this key type.',
+  invalid_expiry: 'Expiry must be in the future.',
+  api_key_revoked: 'That API key has been revoked.',
+  api_key_expired: 'That API key has expired.',
+  insufficient_scope: 'This API key does not have the required scope.',
 }
 
 export function friendlyApiMessage(err: unknown): string {

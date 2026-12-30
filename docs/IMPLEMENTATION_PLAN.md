@@ -507,6 +507,31 @@ merchant downloads a period statement (PDF/CSV).
 
 **Goal:** Programmatic, automated, and ERP-connected usage.
 
+**Status: implemented** (migration `007_phase7_apikeys_webhooks_erp.sql`).
+Key semantics: API tokens are `<mp_|pk_><live|test>_<lookup>_<secret>` and only
+the SHA-256 hash is stored; a 20-scope vocabulary (`read:*`, `write:*`,
+`erp:*`, `manage:webhooks`, `*`) is enforced in `RbacFilter` (default-deny for
+key actors; JWT actors keep controller role checks), publishable keys are
+forced read-only at creation and at the filter, per-key + per-merchant rate
+limits run in-process, and create/rotate/revoke require an admin role plus
+step-up TOTP when enrolled. Webhook subscriptions fan the `outbox_event` outbox
+(dedupe-keyed per subscription/event) into signed deliveries
+(`MagmaPay-Signature: t=…,v1=HMAC-SHA256(secret, "t.body")`, secret sealed
+AES-256-GCM and shown once) with 15s→2h backoff, dead-letter after 8 attempts
+and replay; delivery runs on a 15s tick in `main.cc`. ERP connectors
+(`integrations/erp`) map transactions per provider (generic/Odoo/QuickBooks/
+Sage) with merchant field-mapping renames, pull sync, endpoint push and
+JSON/CSV/GL-journal exports (balanced double-entry lines: bank 101000,
+revenue 400000, payouts 500000, fees 710000). Frontend: real API keys page
+(create/rotate/revoke with step-up), Webhooks page (subscriptions, ping,
+deliveries, replay), ERP page (connections, pull/push, exports). Also fixed: the
+shared gateway HTTP client now uses Drogon's URL-form factory — the previous
+`(authority, use_ssl)` call bound `use_ssl` to the port parameter, so real
+gateway/ERP HTTP calls could never connect (mock adapter unaffected).
+Deferred: per-key monthly quota reporting, webhook payload schema versioning,
+ERP OAuth/app-token flows beyond `apiKeyRef` secrets plumbing.
+
+
 **Tasks**
 - `ApiKeyCtrl` full lifecycle: create/rotate/revoke, scopes, hashed storage,
   rate limits (FR-8). HMAC-signed key auth in `AuthFilter`.

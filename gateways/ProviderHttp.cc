@@ -71,7 +71,11 @@ drogon::Task<ProviderResponse> callJson(
                            cfg.type + ": base_url is empty", /*retryable=*/true);
     }
     const auto parts = splitBaseUrl(cfg.base_url);
-    auto client = drogon::HttpClient::newHttpClient(parts.authority, parts.use_ssl);
+    // URL-form factory: resolves DNS and parses host[:port]. The
+    // (ip, port) overload would treat `use_ssl` as the port and only
+    // accepts numeric IPs.
+    auto client = drogon::HttpClient::newHttpClient(
+        std::string(parts.use_ssl ? "https://" : "http://") + parts.authority);
 
     auto req = drogon::HttpRequest::newHttpRequest();
     if (method == "POST") {

@@ -9,6 +9,7 @@
 #include "core/payments/PayoutService.h"
 #include "core/settlement/SettlementService.h"
 #include "core/settlement/ReconciliationService.h"
+#include "core/webhooks/WebhookService.h"
 #include <filesystem>
 #include <iostream>
 
@@ -80,6 +81,30 @@ int main() {
     });
     // Reconciliation matcher (Phase 6, FR-7.2): every 5 minutes, match any
     // ingested-but-unmatched rail statements.
+    // Webhook delivery worker (Phase 7, FR-10): fan unpublished outbox
+    // events out to merchant subscriptions and deliver due signed
+    // webhooks with retry/backoff, every 15s. Claims are atomic, so
+    // overlapping ticks are safe.
+    drogon::app().getLoop()->runEvery(15.0, []() {
+        drogon::async_run([]() -> drogon::Task<void> {
+            try {
+                const auto summary =
+                    co_await magmapay::webhooks::runWebhookWorker();
+                if (summary.deliveriesCreated > 0 ||
+                    summary.deliveriesDelivered > 0 ||
+                    summary.deliveriesFailed > 0) {
+                    LOG_INFO << "Webhook tick: created="
+                             << summary.deliveriesCreated
+                             << " delivered=" << summary.deliveriesDelivered
+                             << " failed=" << summary.deliveriesFailed;
+                }
+            } catch (const std::exception& e) {
+                LOG_ERROR << "Webhook worker failed: " << e.what();
+            } catch (...) {
+                LOG_ERROR << "Webhook worker failed (unknown)";
+            }
+        });
+    });
     drogon::app().getLoop()->runEvery(300.0, []() {
         drogon::async_run([]() -> drogon::Task<void> {
             try {
