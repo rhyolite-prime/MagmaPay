@@ -88,8 +88,14 @@ drogon::Task<std::vector<CashFlowRow>> cashFlow(
     window = checkedWindow(window);
     const std::string scope = merchantScope(ctx, merchantIdOverride);
     auto db = requireDb();
+    // Phase 9 (§8.1): closed UTC days come from reporting_daily_rollup
+    // (refreshed hourly over a trailing window); today is always live so
+    // figures are never stale. Equivalence with a pure live scan holds as
+    // long as the rollup has been refreshed — the maintenance tick does so
+    // hourly and recomputes the last N days to absorb late status flips.
     auto rows = co_await db->execSqlCoro(
-        "SELECT COALESCE(rail_id,'(internal)') AS rail_id, currency,"
+        "WITH live AS ("
+        " SELECT COALESCE(rail_id,'(internal)') AS rail_id, currency,"
         " count(*) FILTER (WHERE type='inflow' AND status='succeeded')::bigint AS inflow_n,"
         " COALESCE(SUM(amount_minor) FILTER (WHERE type='inflow' AND status='succeeded'),0)::bigint AS inflow_gross,"
         " COALESCE(SUM(fee_minor) FILTER (WHERE type='inflow' AND status='succeeded'),0)::bigint AS inflow_fee,"
@@ -97,9 +103,34 @@ drogon::Task<std::vector<CashFlowRow>> cashFlow(
         " COALESCE(SUM(amount_minor) FILTER (WHERE type='payout' AND status='succeeded'),0)::bigint AS payout_gross,"
         " COALESCE(SUM(fee_minor) FILTER (WHERE type='payout' AND status='succeeded'),0)::bigint AS payout_fee"
         " FROM \"transaction\""
-        " WHERE created_at >= $1::date AND created_at < $2::date + interval '1 day'"
+        " WHERE created_at >= ((now() AT TIME ZONE 'UTC')::date)::timestamp AT TIME ZONE 'UTC'"
+        " AND created_at >= $1::date AND created_at < $2::date + interval '1 day'"
         " AND ($3 = '' OR merchant_id = $3::uuid)"
         " AND ($4 = '' OR rail_id = $4)"
+        " GROUP BY rail_id, currency),"
+        " rolled AS ("
+        " SELECT rail_id, currency,"
+        " SUM(inflow_n)::bigint AS inflow_n,"
+        " SUM(inflow_gross_minor)::bigint AS inflow_gross,"
+        " SUM(inflow_fee_minor)::bigint AS inflow_fee,"
+        " SUM(payout_n)::bigint AS payout_n,"
+        " SUM(payout_gross_minor)::bigint AS payout_gross,"
+        " SUM(payout_fee_minor)::bigint AS payout_fee"
+        " FROM reporting_daily_rollup"
+        " WHERE day >= $1::date"
+        " AND day < (now() AT TIME ZONE 'UTC')::date"
+        " AND day <= $2::date"
+        " AND ($3 = '' OR merchant_id = $3::uuid)"
+        " AND ($4 = '' OR rail_id = $4)"
+        " GROUP BY rail_id, currency)"
+        " SELECT rail_id, currency,"
+        " SUM(inflow_n)::bigint AS inflow_n,"
+        " SUM(inflow_gross)::bigint AS inflow_gross,"
+        " SUM(inflow_fee)::bigint AS inflow_fee,"
+        " SUM(payout_n)::bigint AS payout_n,"
+        " SUM(payout_gross)::bigint AS payout_gross,"
+        " SUM(payout_fee)::bigint AS payout_fee"
+        " FROM (SELECT * FROM live UNION ALL SELECT * FROM rolled) combined"
         " GROUP BY rail_id, currency ORDER BY rail_id, currency",
         window.from, window.to, scope, gatewayId);
     std::vector<CashFlowRow> out;
@@ -190,16 +221,40 @@ drogon::Task<std::vector<SettlementReportRow>> settlementReport(
 drogon::Task<std::vector<VolumeRow>> volumeReport(ReportWindow window) {
     window = checkedWindow(window);
     auto db = requireDb();
+    // Phase 9 hybrid read (see cashFlow): rollups for closed UTC days,
+    // live scan for today, merged per merchant.
     auto rows = co_await db->execSqlCoro(
-        "SELECT t.merchant_id::text AS merchant_id, m.merchant_code,"
+        "WITH live AS ("
+        " SELECT t.merchant_id AS merchant_id,"
         " count(*) FILTER (WHERE t.type='inflow' AND t.status='succeeded')::bigint AS inflow_n,"
         " COALESCE(SUM(t.amount_minor) FILTER (WHERE t.type='inflow' AND t.status='succeeded'),0)::bigint AS inflow_gross,"
         " count(*) FILTER (WHERE t.type='payout' AND t.status='succeeded')::bigint AS payout_n,"
         " COALESCE(SUM(t.amount_minor) FILTER (WHERE t.type='payout' AND t.status='succeeded'),0)::bigint AS payout_gross"
-        " FROM \"transaction\" t JOIN merchant m ON m.id = t.merchant_id"
-        " WHERE t.created_at >= $1::date AND t.created_at < $2::date + interval '1 day'"
-        " GROUP BY t.merchant_id, m.merchant_code"
-        " ORDER BY inflow_gross DESC LIMIT 500",
+        " FROM \"transaction\" t"
+        " WHERE t.created_at >= ((now() AT TIME ZONE 'UTC')::date)::timestamp AT TIME ZONE 'UTC'"
+        " AND t.created_at >= $1::date AND t.created_at < $2::date + interval '1 day'"
+        " GROUP BY t.merchant_id),"
+        " rolled AS ("
+        " SELECT merchant_id,"
+        " SUM(inflow_n)::bigint AS inflow_n,"
+        " SUM(inflow_gross_minor)::bigint AS inflow_gross,"
+        " SUM(payout_n)::bigint AS payout_n,"
+        " SUM(payout_gross_minor)::bigint AS payout_gross"
+        " FROM reporting_daily_rollup"
+        " WHERE day >= $1::date AND day < (now() AT TIME ZONE 'UTC')::date"
+        " AND day <= $2::date"
+        " GROUP BY merchant_id),"
+        " merged AS ("
+        " SELECT merchant_id, SUM(inflow_n)::bigint AS inflow_n,"
+        " SUM(inflow_gross)::bigint AS inflow_gross,"
+        " SUM(payout_n)::bigint AS payout_n,"
+        " SUM(payout_gross)::bigint AS payout_gross"
+        " FROM (SELECT * FROM live UNION ALL SELECT * FROM rolled) combined"
+        " GROUP BY merchant_id)"
+        " SELECT x.merchant_id::text AS merchant_id, m.merchant_code,"
+        " x.inflow_n, x.inflow_gross, x.payout_n, x.payout_gross"
+        " FROM merged x JOIN merchant m ON m.id = x.merchant_id"
+                " ORDER BY x.inflow_gross DESC LIMIT 500",
         window.from, window.to);
     std::vector<VolumeRow> out;
     for (const auto& row : rows) {

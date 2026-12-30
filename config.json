@@ -17,7 +17,7 @@
             "passwd": "magmapay",
             "is_fast": false,
             "client_encoding": "utf8",
-            "number_of_connections": 5,
+            "number_of_connections": 10,
             "timeout": -1.0,
             "auto_batch": false
         }

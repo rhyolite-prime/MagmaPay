@@ -3,7 +3,7 @@ project(MagmaPay_test CXX)
 
 add_executable(${PROJECT_NAME} test_main.cc health_test.cc crypto_test.cc
                password_test.cc totp_test.cc gateway_contract_test.cc payment_test.cc
-               payout_test.cc statement_test.cc settlement_test.cc phase7_test.cc phase8_test.cc
+               payout_test.cc statement_test.cc settlement_test.cc phase7_test.cc phase8_test.cc phase9_test.cc
                ${CMAKE_CURRENT_SOURCE_DIR}/../controllers/HealthCtrl.cc
                ${CMAKE_CURRENT_SOURCE_DIR}/../core/auth/Crypto.cc
                ${CMAKE_CURRENT_SOURCE_DIR}/../core/auth/PasswordHasher.cc
@@ -15,6 +15,10 @@ add_executable(${PROJECT_NAME} test_main.cc health_test.cc crypto_test.cc
                ${CMAKE_CURRENT_SOURCE_DIR}/../gateways/hubtel/HubtelAdapter.cc
                ${CMAKE_CURRENT_SOURCE_DIR}/../gateways/mtn/MtnMoMoAdapter.cc
                ${CMAKE_CURRENT_SOURCE_DIR}/../gateways/mock/MockGatewayAdapter.cc
+               ${CMAKE_CURRENT_SOURCE_DIR}/../gateways/vodafone/VodafoneAdapter.cc
+               ${CMAKE_CURRENT_SOURCE_DIR}/../gateways/airteltigo/AirtelTigoAdapter.cc
+               ${CMAKE_CURRENT_SOURCE_DIR}/../gateways/ghipss/GhipssAdapter.cc
+               ${CMAKE_CURRENT_SOURCE_DIR}/../gateways/card/CardPspAdapter.cc
                ${CMAKE_CURRENT_SOURCE_DIR}/../gateways/registry/GatewayRegistry.cc
                ${CMAKE_CURRENT_SOURCE_DIR}/../gateways/registry/GatewayRouter.cc
                ${CMAKE_CURRENT_SOURCE_DIR}/../core/payments/PayoutService.cc

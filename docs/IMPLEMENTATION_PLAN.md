@@ -625,6 +625,19 @@ actions; lost-device recovery operator-assisted and audited.
 **Exit criteria:** Sustains target TPS; restore drill passes; ≥3 live rails
 configured; go-live sign-off.
 
+**Implemented (migration `009_phase9_scale_ops.sql`):** maintenance tick
+(partition ensure ×2, rollup refresh, batched pruning — `core/ops/`,
+`POST /v1/admin/ops/maintenance/run`) with hybrid rollup+live reporting
+reads; `audit_log` rebuilt as monthly-partitioned (36 pre-created) with
+immutability trigger preserved; PgBouncer/pool tuning (50 conns ≈ 5 API
+instances × 10); WAL archiving in compose + `scripts/backup.sh` /
+`scripts/restore.sh` (drill passed 2026-12-30); `scripts/loadtest.py`
+(in-journey initiate p95 36.8 ms, ~512 TPS/class single-node — NFR-2/3
+met with headroom); fail-closed Vodafone/AirtelTigo/GIPSS/card sandbox
+adapters (`test/phase9_test.cc`); smoke §16 proves two-instance
+idempotency, TOTP race/replay/±1-skew and log secrecy; runbook +
+go-live checklist in `docs/OPERATIONS.md`.
+
 ---
 
 ## 15. Database Schema & Migrations

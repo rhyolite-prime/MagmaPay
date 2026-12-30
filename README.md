@@ -10,23 +10,24 @@ webhooks, reports/statements and ERP exports — behind a merchant portal.
 - Build roadmap: [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)
 - Gateway adapters: [`gateways/README.md`](gateways/README.md)
 
-**Status: Phase 8 (Compliance, Security Hardening & Observability) implemented**
-on top of Phases 0–7: tiered KYC lifecycle with document review and
-transaction gating; sanctions/PEP screening on onboarding, activation and
-payouts with deduped alerts; configurable transaction-monitoring rules;
-SAR/STR case management with FIU export; Bank-of-Ghana regulatory returns
-from versioned definitions with maker-checker approval and immutable
-checksummed snapshots; immutable audit with PII redaction, retention
-scrubbing and data-subject erasure; step-up TOTP on sensitive actions;
-operator-assisted authenticator reset (secret never revealed) and
-session-version revocation of outstanding JWTs; platform ops summary.
-Portal gains Verification & KYC and Compliance console pages. Earlier:
-scoped hashed API keys with step-up-TOTP lifecycle, HMAC-signed webhooks
-with retry/backoff and dead-lettering, ERP connectors with JSON/CSV/GL
-exports, settlement-policy admin + idempotent batch engine with
-safeguarding verification, rail statement auto-match with break workflow,
-FR-12 reports and an append-only audit trail. Later phases are tracked in
-the implementation plan.
+**Status: Phase 9 (Launch, Scale & DR) implemented** — see
+[`docs/OPERATIONS.md`](docs/OPERATIONS.md) for the runbook. On top of
+Phases 0–8: horizontal-scaling proof (stateless replicas, PgBouncer pool
+sizing, cross-instance idempotency + TOTP race checks in smoke §16);
+shared-DB optimisation pass (monthly partitioning for `ledger_entry` and
+`audit_log` with 12-month-ahead maintenance, hybrid materialised-rollup
+reporting reads, `pg_stat_statements`, batched pruning/archive policy);
+WAL-archived PITR backups with a tested restore drill (RPO ≤ 5 min,
+RTO ≤ 1 h) and DR runbook; fail-closed sandbox adapters for Vodafone,
+AirtelTigo, GIPSS and card PSPs ready for credential-only enablement;
+measured load headroom (initiate p95 ≈ 37 ms at > 500 TPS on one node vs
+NFR-2/3 targets); go-live checklist. Earlier: tiered KYC lifecycle with
+document review, sanctions/PEP screening, transaction monitoring,
+SAR/STR case management, Bank-of-Ghana regulatory returns with immutable
+snapshots, immutable audit with PII redaction and erasure, step-up TOTP
+and operator-assisted authenticator reset; scoped hashed API keys,
+HMAC-signed webhooks, ERP connectors, settlement + reconciliation,
+FR-12 reports, merchant portal.
 
 ## Stack
 
@@ -50,6 +51,7 @@ psql "postgres://magmapay:magmapay@127.0.0.1:5432/magmapay" \
                     -f migrations/006_phase6_settlement_recon_audit.sql \
                     -f migrations/007_phase7_apikeys_webhooks_erp.sql \
                     -f migrations/008_phase8_compliance.sql
+                    -f migrations/009_phase9_scale_ops.sql
 docker compose --profile app up --build   # API :5555, portal :3000
 curl localhost:5555/healthz
 curl localhost:5555/readyz

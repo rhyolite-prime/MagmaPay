@@ -11,6 +11,7 @@
 #include "core/settlement/ReconciliationService.h"
 #include "core/webhooks/WebhookService.h"
 #include "core/compliance/ComplianceService.h"
+#include "core/ops/MaintenanceService.h"
 #include "core/compliance/MonitoringService.h"
 #include <filesystem>
 #include <iostream>
@@ -173,6 +174,17 @@ int main() {
                 LOG_ERROR << "Audit retention failed: " << e.what();
             } catch (...) {
                 LOG_ERROR << "Audit retention failed (unknown)";
+            }
+            try {
+                // Maintenance (Phase 9, §8.1): partition ensure, reporting
+                // rollup refresh, bounded pruning of aged operational rows.
+                // Idempotent and batch-bounded; safe across replicas.
+                const magmapay::auth::IdentityCtx systemActor;
+                (void)co_await magmapay::ops::runMaintenanceTick(systemActor, "");
+            } catch (const std::exception& e) {
+                LOG_ERROR << "Maintenance tick failed: " << e.what();
+            } catch (...) {
+                LOG_ERROR << "Maintenance tick failed (unknown)";
             }
             try {
                 // Pick up gateways enabled/disabled/edited in the DB.

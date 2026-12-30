@@ -10,14 +10,14 @@
         {
             "name": "default",
             "rdbms": "postgresql",
-            "host": "postgres",
-            "port": 5432,
+            "host": "pgbouncer",
+            "port": 6432,
             "dbname": "magmapay",
             "user": "magmapay",
             "passwd": "magmapay",
             "is_fast": false,
             "client_encoding": "utf8",
-            "number_of_connections": 5,
+            "number_of_connections": 10,
             "timeout": -1.0,
             "auto_batch": false
         }

@@ -78,6 +78,11 @@ aux_source_directory(core/reporting REPORTING_SRC)
 aux_source_directory(core/audit AUDIT_SRC)
 aux_source_directory(core/webhooks WEBHOOK_SRC)
 aux_source_directory(core/compliance COMPLIANCE_SRC)
+aux_source_directory(core/ops OPS_SRC)
+aux_source_directory(gateways/vodafone VODAFONE_GATEWAY_SRC)
+aux_source_directory(gateways/airteltigo AIRTELTIGO_GATEWAY_SRC)
+aux_source_directory(gateways/ghipss GHIPSS_GATEWAY_SRC)
+aux_source_directory(gateways/card CARD_GATEWAY_SRC)
 aux_source_directory(integrations/erp ERP_SRC)
 # core/db and core/http are header-only beyond the aux glob above
 
@@ -117,12 +122,17 @@ target_sources(${PROJECT_NAME}
                ${AUDIT_SRC}
                ${WEBHOOK_SRC}
                ${COMPLIANCE_SRC}
+               ${OPS_SRC}
                ${ERP_SRC}
                ${MTN_GATEWAY_SRC}
                ${MOCK_GATEWAY_SRC}
                ${PAYSTACK_GATEWAY_SRC}
                ${FLUTTERWAVE_GATEWAY_SRC}
                ${HUBTEL_GATEWAY_SRC}
+               ${VODAFONE_GATEWAY_SRC}
+               ${AIRTELTIGO_GATEWAY_SRC}
+               ${GHIPSS_GATEWAY_SRC}
+               ${CARD_GATEWAY_SRC}
                ${PAYMENT_SRC})
 # ##############################################################################
 # uncomment the following line for dynamically loading views

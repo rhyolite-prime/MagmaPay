@@ -4,6 +4,10 @@
 #include "../mock/MockGatewayAdapter.h"
 #include "../mtn/MtnMoMoAdapter.h"
 #include "../paystack/PaystackAdapter.h"
+#include "../airteltigo/AirtelTigoAdapter.h"
+#include "../card/CardPspAdapter.h"
+#include "../ghipss/GhipssAdapter.h"
+#include "../vodafone/VodafoneAdapter.h"
 #include <drogon/drogon.h>
 #include <algorithm>
 #include <chrono>
@@ -46,6 +50,10 @@ std::shared_ptr<GatewayAdapter> GatewayRegistry::createAdapter(
     if (cfg.type == "mtn_momo" || cfg.type == "mtn")
         return std::make_shared<MtnMoMoAdapter>();
     if (cfg.type == "mock") return std::make_shared<MockGatewayAdapter>();
+    if (cfg.type == "vodafone") return std::make_shared<VodafoneAdapter>();
+    if (cfg.type == "airteltigo") return std::make_shared<AirtelTigoAdapter>();
+    if (cfg.type == "ghipss") return std::make_shared<GhipssAdapter>();
+    if (cfg.type == "card") return std::make_shared<CardPspAdapter>();
     return nullptr;
 }
 

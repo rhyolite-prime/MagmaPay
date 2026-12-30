@@ -341,7 +341,8 @@ drogon::Task<Json::Value> eraseSubject(const auth::IdentityCtx& ctx,
 
 drogon::Task<Json::Value> runRetentionJob(const auth::IdentityCtx& ctx,
                                           const std::string& ipAddress) {
-    requireComplianceRole(ctx);
+    // System tick passes an empty IdentityCtx; HTTP callers need the role.
+    if (!ctx.subjectId.empty()) requireComplianceRole(ctx);
     auto db = requireDb();
     const int64_t days =
         co_await configInt64(db, "audit_retention_days", 1825);
