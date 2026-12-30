@@ -12,6 +12,7 @@ struct Claims {
     std::string email;
     std::string role;
     bool mfa = false;
+    int sessionVersion = 0;
 };
 
 struct IssuedToken {

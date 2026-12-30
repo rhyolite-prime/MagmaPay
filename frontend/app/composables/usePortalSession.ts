@@ -11,6 +11,12 @@ export interface SessionIdentity {
   email: string
   role: string
   totpEnrolled: boolean
+  merchant?: {
+    tier: string | null
+    kycStatus: string
+    riskLevel: string
+    requireTotp: boolean
+  } | null
 }
 
 interface MeEnvelope {

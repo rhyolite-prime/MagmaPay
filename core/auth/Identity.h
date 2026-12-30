@@ -21,6 +21,7 @@ struct IdentityCtx {
     std::string email;
     std::string role;
     bool totpEnrolled = false;
+    int sessionVersion = 0;  // JWT sv claim; bumped on password change / TOTP reset
 
     // Phase 7 API-key authentication (empty/"jwt" for portal sessions).
     std::string authMethod;  // "" | "jwt" | "api_key"

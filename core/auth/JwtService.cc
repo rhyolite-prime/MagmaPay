@@ -1,5 +1,6 @@
 #include "JwtService.h"
 #include "Crypto.h"
+#include <cstdlib>
 #include "../http/ServiceError.h"
 #include <drogon/drogon.h>
 #include <chrono>
@@ -22,6 +23,10 @@ JwtConfig loadConfig() {
         if (!node.isObject()) throw std::runtime_error("missing JwtBearer config");
         if (node.isMember("JwtSecurityKey") && node["JwtSecurityKey"].isString())
             cfg.key = node["JwtSecurityKey"].asString();
+        // Vault/KMS-injected override (Phase 8): env wins over config file.
+        if (const char* env = std::getenv("MAGMAPAY_JWT_SECRET")) {
+            if (*env != '\0') cfg.key = env;
+        }
         if (node.isMember("JwtIssuer") && node["JwtIssuer"].isString())
             cfg.issuer = node["JwtIssuer"].asString();
         if (node.isMember("JwtAudience") && node["JwtAudience"].isString())
@@ -89,6 +94,7 @@ IssuedToken issueToken(const IdentityCtx& identity, bool mfa) {
     payload["iat"] = static_cast<Json::Int64>(now);
     payload["exp"] = static_cast<Json::Int64>(now + cfg.expiresSeconds);
     payload["jti"] = crypto::randomHex(16);
+    payload["sv"] = identity.sessionVersion;
 
     const std::string signingInput =
         crypto::base64UrlEncode(stringify(header)) + "." +
@@ -138,6 +144,10 @@ Claims verifyToken(const std::string& token) {
     claims.role = claimString(payload, "role");
     claims.mfa = payload.isMember("mfa") && payload["mfa"].isBool() &&
                  payload["mfa"].asBool();
+    claims.sessionVersion =
+        payload.isMember("sv") && payload["sv"].isIntegral()
+            ? static_cast<int>(payload["sv"].asInt())
+            : 0;
     if (claims.subjectId.empty() ||
         (claims.realm != "merchant" && claims.realm != "platform")) {
         return fail();

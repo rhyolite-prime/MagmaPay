@@ -1,5 +1,6 @@
 #include "AuthService.h"
 #include "../audit/AuditService.h"
+#include "../db/TransactionUtil.h"
 #include <optional>
 #include "Crypto.h"
 #include "PasswordHasher.h"
@@ -83,6 +84,7 @@ drogon::Task<LoadedIdentity> loadIdentity(const std::string& subjectType,
         auto rows = co_await db->execSqlCoro(
             "SELECT u.id::text AS id, u.merchant_id::text AS merchant_id, u.email,"
             " u.role, u.status, (u.totp_enrolled_at IS NOT NULL) AS totp_enrolled,"
+            " u.session_version,"
             " m.merchant_code, m.status AS merchant_status, m.require_totp"
             " FROM merchant_user u JOIN merchant m ON m.id = u.merchant_id"
             " WHERE u.id = $1::uuid",
@@ -101,11 +103,13 @@ drogon::Task<LoadedIdentity> loadIdentity(const std::string& subjectType,
         ctx.email = fieldStr(rows[0]["email"]);
         ctx.role = fieldStr(rows[0]["role"]);
         ctx.totpEnrolled = rows[0]["totp_enrolled"].as<bool>();
+        ctx.sessionVersion = rows[0]["session_version"].as<int>();
         loaded.requireTotp = rows[0]["require_totp"].as<bool>();
     } else if (subjectType == "platform_user") {
         auto rows = co_await db->execSqlCoro(
             "SELECT id::text AS id, email, role, status,"
-            " (totp_enrolled_at IS NOT NULL) AS totp_enrolled"
+            " (totp_enrolled_at IS NOT NULL) AS totp_enrolled,"
+            " session_version"
             " FROM platform_user WHERE id = $1::uuid",
             subjectId);
         if (rows.empty() || fieldStr(rows[0]["status"]) != "active") {
@@ -119,6 +123,7 @@ drogon::Task<LoadedIdentity> loadIdentity(const std::string& subjectType,
         ctx.email = fieldStr(rows[0]["email"]);
         ctx.role = fieldStr(rows[0]["role"]);
         ctx.totpEnrolled = rows[0]["totp_enrolled"].as<bool>();
+        ctx.sessionVersion = rows[0]["session_version"].as<int>();
         loaded.requireTotp = true;  // platform users: always on
     } else {
         throw ApiError::unauthorized("unauthorized", "Unknown subject type");
@@ -155,6 +160,7 @@ drogon::Task<LoginBeginResult> beginLogin(std::string realm,
                 "SELECT u.id::text AS id, u.merchant_id::text AS merchant_id,"
                 " u.email, u.password_hash, u.role, u.status,"
                 " (u.totp_enrolled_at IS NOT NULL) AS totp_enrolled,"
+                " u.session_version,"
                 " m.merchant_code, m.status AS merchant_status, m.require_totp"
                 " FROM merchant_user u JOIN merchant m ON m.id = u.merchant_id"
                 " WHERE m.merchant_code = $1 AND u.email = $2",
@@ -162,7 +168,8 @@ drogon::Task<LoginBeginResult> beginLogin(std::string realm,
         } else {
             rowsOpt = co_await db->execSqlCoro(
                 "SELECT id::text AS id, email, password_hash, role, status,"
-                " (totp_enrolled_at IS NOT NULL) AS totp_enrolled"
+                " (totp_enrolled_at IS NOT NULL) AS totp_enrolled,"
+                " session_version"
                 " FROM platform_user WHERE email = $1",
                 email);
         }
@@ -181,6 +188,7 @@ drogon::Task<LoginBeginResult> beginLogin(std::string realm,
         identity.email = fieldStr(rows[0]["email"]);
         identity.role = fieldStr(rows[0]["role"]);
         identity.totpEnrolled = rows[0]["totp_enrolled"].as<bool>();
+        identity.sessionVersion = rows[0]["session_version"].as<int>();
         bool requireTotp = true;
         std::string merchantId;
         if (realm == "merchant") {
@@ -384,6 +392,11 @@ RETURNING subject_type, subject_id::text AS subject_id, merchant_id::text AS mer
 drogon::Task<IdentityCtx> resolveSubject(const Claims& claims) {
     const std::string subjectType = subjectTypeForRealm(claims.realm);
     auto loaded = co_await loadIdentity(subjectType, claims.subjectId);
+    if (claims.sessionVersion != loaded.ctx.sessionVersion) {
+        throw ApiError::unauthorized(
+            "session_revoked",
+            "Session has been revoked; please sign in again");
+    }
     if (claims.realm == "merchant") {
         if (!claims.merchantId.empty() &&
             claims.merchantId != loaded.ctx.merchantId) {
@@ -443,7 +456,9 @@ drogon::Task<void> changePassword(const IdentityCtx& ctx,
     }
     const std::string newHash = hashPassword(newPassword);
     auto updated = co_await db->execSqlCoro(
-        "UPDATE " + table + " SET password_hash = $1 WHERE id = $2::uuid",
+        "UPDATE " + table +
+        " SET password_hash = $1, session_version = session_version + 1"
+        " WHERE id = $2::uuid",
         newHash, ctx.subjectId);
     if (updated.affectedRows() != 1) {
         throw ApiError::unavailable("auth_unavailable",
@@ -454,6 +469,73 @@ drogon::Task<void> changePassword(const IdentityCtx& ctx,
             ctx, "auth.password.change", ctx.subjectType, ctx.subjectId);
         co_await audit::record(db, rec);
     }
+}
+
+drogon::Task<Json::Value> adminResetTotp(const IdentityCtx& ctx,
+                                         const std::string& subjectType,
+                                         const std::string& subjectId,
+                                         const std::string& ipAddress) {
+    if (!ctx.isPlatform() ||
+        !(ctx.role == "super_admin" || ctx.role == "operator")) {
+        throw ApiError::forbidden("forbidden",
+                                  "Platform super_admin or operator required");
+    }
+    if (subjectType != "merchant_user" && subjectType != "platform_user") {
+        throw ApiError::badRequest(
+            "invalid_subject_type",
+            "subjectType must be merchant_user or platform_user");
+    }
+    auto db = drogon::app().getDbClient();
+    if (!db) {
+        throw ApiError::unavailable("auth_unavailable",
+                                    "Authentication service unavailable");
+    }
+    auto tx = co_await db->newTransactionCoro();
+    const std::string table =
+        subjectType == "platform_user" ? "platform_user" : "merchant_user";
+    auto users = co_await tx->execSqlCoro(
+        "SELECT id::text AS id, email FROM " + table +
+            " WHERE id = $1::uuid FOR UPDATE",
+        subjectId);
+    if (users.empty()) {
+        if (tx) tx->rollback();
+        throw ApiError::notFound("subject_not_found", "User not found");
+    }
+    co_await tx->execSqlCoro(
+        "DELETE FROM user_totp_credential"
+        " WHERE subject_type = $1 AND subject_id = $2::uuid",
+        subjectType, subjectId);
+    co_await tx->execSqlCoro(
+        "DELETE FROM user_totp_challenge"
+        " WHERE subject_type = $1 AND subject_id = $2::uuid",
+        subjectType, subjectId);
+    co_await tx->execSqlCoro(
+        "UPDATE " + table +
+        " SET totp_enrolled_at = NULL,"
+        " session_version = session_version + 1, updated_at = now()"
+        " WHERE id = $1::uuid",
+        subjectId);
+
+    Json::Value out;
+    out["subjectType"] = subjectType;
+    out["subjectId"] = subjectId;
+    out["reset"] = true;
+
+    audit::AuditRecord rec = audit::forIdentity(
+        ctx, "auth.totp.admin_reset", subjectType, subjectId);
+    rec.ipAddress = ipAddress;
+    Json::Value after;
+    after["subjectType"] = subjectType;
+    after["totpEnrolled"] = false;
+    rec.afterState = after;
+    co_await audit::record(tx, rec);
+    db::CommitTransaction committer{std::move(tx)};
+    const bool ok = co_await committer;
+    if (!ok) {
+        throw ApiError::unavailable("auth_unavailable",
+                                    "Authentication service unavailable");
+    }
+    co_return out;
 }
 
 }  // namespace magmapay::auth

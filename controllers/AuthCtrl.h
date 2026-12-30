@@ -18,6 +18,8 @@ public:
                   "TenantFilter", "RbacFilter");
     ADD_METHOD_TO(AuthCtrl::changePassword, "/v1/auth/change-password",
                   drogon::Post, "AuthFilter", "TenantFilter", "RbacFilter");
+    ADD_METHOD_TO(AuthCtrl::adminResetTotp, "/v1/admin/auth/reset-totp",
+                  drogon::Post, "AuthFilter", "TenantFilter", "RbacFilter");
     METHOD_LIST_END
 
     drogon::Task<drogon::HttpResponsePtr> login(drogon::HttpRequestPtr req);
@@ -25,6 +27,7 @@ public:
     drogon::Task<drogon::HttpResponsePtr> me(drogon::HttpRequestPtr req);
     drogon::Task<drogon::HttpResponsePtr> logout(drogon::HttpRequestPtr req);
     drogon::Task<drogon::HttpResponsePtr> changePassword(drogon::HttpRequestPtr req);
+    drogon::Task<drogon::HttpResponsePtr> adminResetTotp(drogon::HttpRequestPtr req);
 };
 
 }  // namespace magmapay

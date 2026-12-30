@@ -1,6 +1,9 @@
 #include "AuditService.h"
+#include "../db/TransactionUtil.h"
 #include "../http/ServiceError.h"
 #include <drogon/drogon.h>
+#include <algorithm>
+#include <cctype>
 
 namespace magmapay::audit {
 namespace {
@@ -32,7 +35,63 @@ Json::Value rowToJson(const drogon::orm::Row& row) {
     return j;
 }
 
+void redactInPlace(Json::Value& v) {
+    if (v.isObject()) {
+        for (const auto& key : v.getMemberNames()) {
+            Json::Value& child = v[key];
+            std::string lower = key;
+            std::transform(lower.begin(), lower.end(), lower.begin(),
+                           [](unsigned char c) {
+                               return static_cast<char>(std::tolower(c));
+                           });
+            const auto has = [&](const char* needle) {
+                return lower.find(needle) != std::string::npos;
+            };
+            const bool isEmail = has("email");
+            const bool isPhone = has("phone") || has("msisdn");
+            const bool isSecret = has("password") || has("secret") ||
+                                  has("token") || has("totp") ||
+                                  has("apikey") || has("api_key");
+            const bool isAccount = has("accountnumber") ||
+                                   has("account_number") || has("iban") ||
+                                   has("pan") || has("cardnumber") ||
+                                   has("card_number");
+            if (child.isString() && (isEmail || isPhone || isSecret || isAccount)) {
+                const std::string raw = child.asString();
+                if (isSecret) {
+                    child = "***";
+                } else if (isEmail) {
+                    const std::size_t at = raw.find('@');
+                    if (at != std::string::npos && at > 0) {
+                        child = raw.substr(0, 1) + "***" + raw.substr(at);
+                    } else {
+                        child = "***";
+                    }
+                } else {
+                    // Keep only the last two characters (phones/accounts).
+                    if (raw.size() > 2) {
+                        child = std::string(raw.size() - 2, '*') +
+                                raw.substr(raw.size() - 2);
+                    } else if (!raw.empty()) {
+                        child = "***";
+                    }
+                }
+                continue;
+            }
+            redactInPlace(child);
+        }
+    } else if (v.isArray()) {
+        for (auto& el : v) redactInPlace(el);
+    }
+}
+
 }  // namespace
+
+Json::Value redactPii(const Json::Value& value) {
+    Json::Value copy = value;
+    redactInPlace(copy);
+    return copy;
+}
 
 AuditRecord forIdentity(const auth::IdentityCtx& ctx,
                         const std::string& action,
@@ -53,8 +112,8 @@ drogon::Task<void> record(const drogon::orm::DbClientPtr& db,
                           const AuditRecord& rec) {
     if (!db || rec.action.empty()) co_return;
     try {
-        const std::string beforeJson = rec.beforeState.toStyledString();
-        const std::string afterJson = rec.afterState.toStyledString();
+        const std::string beforeJson = redactPii(rec.beforeState).toStyledString();
+        const std::string afterJson = redactPii(rec.afterState).toStyledString();
         co_await db->execSqlCoro(
             "INSERT INTO audit_log (actor_type, actor_id, actor_email,"
             " merchant_id, action, entity_type, entity_id, before_state,"
@@ -136,6 +195,37 @@ drogon::Task<Json::Value> listAuditLog(const auth::IdentityCtx& ctx,
         out["nextCursor"] = Json::nullValue;
     }
     co_return out;
+}
+
+drogon::Task<int64_t> runAuditRetention(const drogon::orm::DbClientPtr& db,
+                                        int64_t retentionDays) {
+    if (!db || retentionDays < 0) co_return 0;
+    auto tx = co_await db->newTransactionCoro();
+    int64_t total = 0;
+    // The GUC enables the trigger's scrub-only path for this transaction
+    // (set_config with is_local=true); PostgreSQL still forces the
+    // scrubbed shape, so nothing else about the rows can change.
+    co_await tx->execSqlCoro(
+        "SELECT set_config('magmapay.audit_retention', 'on', true)");
+    const std::string days = std::to_string(retentionDays);
+    for (int batch = 0; batch < 20; ++batch) {
+        auto updated = co_await tx->execSqlCoro(
+            "UPDATE audit_log SET before_state = before_state"
+            " WHERE id IN (SELECT id FROM audit_log"
+            "   WHERE retention_scrubbed_at IS NULL"
+            "   AND created_at < now() - ($1 || ' days')::interval"
+            "   ORDER BY created_at LIMIT 1000)",
+            days);
+        const int64_t n = updated.affectedRows();
+        total += n;
+        if (n < 1000) break;
+    }
+    db::CommitTransaction committer{std::move(tx)};
+    const bool ok = co_await committer;
+    if (!ok) {
+        total = 0;
+    }
+    co_return total;
 }
 
 }  // namespace magmapay::audit

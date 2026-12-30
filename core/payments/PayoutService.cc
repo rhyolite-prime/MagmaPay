@@ -3,6 +3,9 @@
 #include "../auth/Crypto.h"
 #include "../db/TransactionUtil.h"
 #include "../http/ServiceError.h"
+#include "../compliance/KycPolicy.h"
+#include "../compliance/KycService.h"
+#include "../compliance/ScreeningService.h"
 #include "../ledger/LedgerService.h"
 #include "../../gateways/registry/GatewayRegistry.h"
 #include "../../gateways/registry/GatewayRouter.h"
@@ -261,14 +264,35 @@ drogon::Task<void> checkLimits(const drogon::orm::DbClientPtr& db,
         " AND ($3 = '' OR rail_id = $3 OR rail_id IS NULL)"
         " ORDER BY (rail_id IS NOT NULL) DESC LIMIT 1",
         merchantId, kind, railId);
-    if (rows.empty()) co_return;
-    const auto& row = rows[0];
-    if (!row["per_txn_max_minor"].isNull() &&
-        amount > row["per_txn_max_minor"].as<int64_t>()) {
+    int64_t perTxn = -1;
+    int64_t daily = -1;
+    if (!rows.empty()) {
+        if (!rows[0]["per_txn_max_minor"].isNull()) {
+            perTxn = rows[0]["per_txn_max_minor"].as<int64_t>();
+        }
+        if (!rows[0]["daily_limit_minor"].isNull()) {
+            daily = rows[0]["daily_limit_minor"].as<int64_t>();
+        }
+    }
+    if (perTxn < 0 || daily < 0) {
+        // FR-2.4: risk-tier defaults fill any unset field. Unapproved KYC
+        // is capped at individual-tier limits (see KycPolicy).
+        auto mrows = co_await db->execSqlCoro(
+            "SELECT tier, kyc_status FROM merchant WHERE id = $1::uuid",
+            merchantId);
+        if (!mrows.empty()) {
+            const compliance::TierLimits defs = compliance::tierLimitDefaults(
+                fieldStr(mrows[0]["tier"]),
+                fieldStr(mrows[0]["kyc_status"]) == "approved");
+            if (perTxn < 0) perTxn = defs.perTxnMaxMinor;
+            if (daily < 0) daily = defs.dailyMinor;
+        }
+    }
+    if (perTxn > 0 && amount > perTxn) {
         throw ApiError::conflict("per_transaction_limit_exceeded",
                                  "Amount exceeds the per-transaction limit");
     }
-    if (!row["daily_limit_minor"].isNull()) {
+    if (daily > 0) {
         // Africa/Accra is UTC year-round, so date_trunc on now() matches the
         // local business day. Money-out today = payout+transfer rows that
         // are pending/processing/succeeded (reversed/failed returned funds
@@ -282,7 +306,7 @@ drogon::Task<void> checkLimits(const drogon::orm::DbClientPtr& db,
             " AND created_at >= date_trunc('day', now())",
             merchantId);
         const int64_t spent_today = spent[0]["spent"].as<int64_t>();
-        if (spent_today + amount > row["daily_limit_minor"].as<int64_t>()) {
+        if (spent_today + amount > daily) {
             throw ApiError::conflict("daily_limit_exceeded",
                                      "Amount exceeds the daily limit");
         }
@@ -442,7 +466,22 @@ drogon::Task<CreatePayoutResult> createPayout(const auth::IdentityCtx& ctx,
         throw ApiError::badRequest("invalid_amount",
                                    "amountMinor must be a positive integer (pesewas)");
     }
+    // FR-16.1 KYC gate: rejected/suspended merchants cannot pay out.
+    co_await compliance::requireKycGate(requireDb(), merchantId);
     const ResolvedDestination dest = co_await resolveDestination(merchantId, req);
+    // FR-16.2 sanctions/PEP screening of the beneficiary name. Runs on the
+    // plain client so the result + alert persist even when blocked.
+    if (!dest.name.empty()) {
+        const auto outcome = co_await compliance::screenName(
+            requireDb(), merchantId, "beneficiary_name", dest.name, dest.name,
+            "");
+        if (outcome.decision == "blocked") {
+            throw ApiError::conflict(
+                "payout_screened",
+                "Beneficiary screened out: sanctions match (" +
+                    outcome.source + ": " + outcome.matchedName + ")");
+        }
+    }
     const std::string requestHash = payoutRequestHash(merchantId, req, dest.ref);
     auto db = requireDb();
 

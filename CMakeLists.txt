@@ -77,6 +77,7 @@ aux_source_directory(core/settlement SETTLEMENT_SRC)
 aux_source_directory(core/reporting REPORTING_SRC)
 aux_source_directory(core/audit AUDIT_SRC)
 aux_source_directory(core/webhooks WEBHOOK_SRC)
+aux_source_directory(core/compliance COMPLIANCE_SRC)
 aux_source_directory(integrations/erp ERP_SRC)
 # core/db and core/http are header-only beyond the aux glob above
 
@@ -115,6 +116,7 @@ target_sources(${PROJECT_NAME}
                ${REPORTING_SRC}
                ${AUDIT_SRC}
                ${WEBHOOK_SRC}
+               ${COMPLIANCE_SRC}
                ${ERP_SRC}
                ${MTN_GATEWAY_SRC}
                ${MOCK_GATEWAY_SRC}

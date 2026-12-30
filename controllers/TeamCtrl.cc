@@ -1,4 +1,5 @@
 #include "TeamCtrl.h"
+#include "../core/auth/ApiKeyService.h"
 #include "../core/auth/Identity.h"
 #include "../core/http/ApiEnvelope.h"
 #include "../core/http/ServiceError.h"
@@ -83,6 +84,13 @@ drogon::Task<drogon::HttpResponsePtr> TeamCtrl::update(
         const auto body = jsonBody(req);
         const std::string role = strField(body, "role");
         const std::string status = strField(body, "status");
+        // §12.1 step-up when a role is granted or a user is disabled:
+        // requires the caller's authenticator (when enrolled).
+        if (!role.empty() || status == "disabled" || status == "locked") {
+            std::string code = strField(body, "totpCode");
+            if (code.empty()) code = req->getHeader("X-Totp-Code");
+            co_await auth::verifyStepUpTotp(ctx, code);
+        }
         co_return api::successResponse(
             co_await portal::updateTeamUser(ctx, userId, role, status));
     } catch (const ApiError& e) {

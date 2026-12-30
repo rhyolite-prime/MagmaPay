@@ -1,4 +1,5 @@
 #include "SettlementCtrl.h"
+#include "../core/auth/ApiKeyService.h"
 #include "../core/auth/Identity.h"
 #include "../core/http/ApiEnvelope.h"
 #include "../core/http/ServiceError.h"
@@ -114,6 +115,12 @@ drogon::Task<drogon::HttpResponsePtr> SettlementCtrl::createPolicy(
         if (auto err = requirePlatform(req)) co_return *err;
         const auto ctx = requireCtx(req);
         const auto body = jsonBody(req);
+        {
+            // §12.1 step-up on settlement policy changes (enrolled operators).
+            std::string code = strField(body, "totpCode");
+            if (code.empty()) code = req->getHeader("X-Totp-Code");
+            co_await auth::verifyStepUpTotp(ctx, code);
+        }
         settlement::PolicyInput input = policyInputFrom(body);
         const std::string ip = req->getPeerAddr().toIp();
         co_return api::successResponse(
@@ -134,6 +141,12 @@ drogon::Task<drogon::HttpResponsePtr> SettlementCtrl::updatePolicy(
         if (auto err = requirePlatform(req)) co_return *err;
         const auto ctx = requireCtx(req);
         const auto body = jsonBody(req);
+        {
+            // §12.1 step-up on settlement policy changes (enrolled operators).
+            std::string code = strField(body, "totpCode");
+            if (code.empty()) code = req->getHeader("X-Totp-Code");
+            co_await auth::verifyStepUpTotp(ctx, code);
+        }
         settlement::PolicyInput patch = policyInputFrom(body);
         const std::string ip = req->getPeerAddr().toIp();
         co_return api::successResponse(

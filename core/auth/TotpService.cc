@@ -1,5 +1,6 @@
 #include "TotpService.h"
 #include "Crypto.h"
+#include <cstdlib>
 #include <drogon/drogon.h>
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
@@ -75,6 +76,20 @@ std::string uriEncode(const std::string& in, bool keepColon) {
 }  // namespace
 
 std::string encryptionKeyHex() {
+    // Externalized-secret path (Phase 8): the vault/KMS-injected
+    // MAGMAPAY_TOTP_KEY environment variable wins over the config file,
+    // so the separate TOTP key never has to live in config plaintext.
+    // Env is checked first so the override also works before the Drogon
+    // app config is loaded. Absent/invalid still fails closed below.
+    if (const char* env = std::getenv("MAGMAPAY_TOTP_KEY")) {
+        const std::string key(env);
+        std::string decoded;
+        if (key.size() != 64 || !fromHex(key, decoded) || decoded.size() != 32) {
+            throw std::runtime_error(
+                "MAGMAPAY_TOTP_KEY must be 64 hex characters (32 bytes)");
+        }
+        return key;
+    }
     const auto cfg = drogon::app().getCustomConfig();
     if (!cfg.isObject() || !cfg.isMember("TOTP_KEY") ||
         !cfg["TOTP_KEY"].isString()) {

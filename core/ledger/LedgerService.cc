@@ -2,6 +2,7 @@
 #include "../auth/Crypto.h"
 #include "../db/TransactionUtil.h"
 #include "../payments/PaymentService.h"
+#include "../compliance/KycPolicy.h"
 #include "../http/ServiceError.h"
 #include <drogon/drogon.h>
 #include <map>
@@ -74,7 +75,8 @@ drogon::Task<void> requireMerchantsActive(const drogon::orm::DbClientPtr& tx,
                                           const std::string& m1,
                                           const std::string& m2) {
     auto rows = co_await tx->execSqlCoro(
-        "SELECT id::text AS id, status FROM merchant WHERE id IN ($1::uuid, $2::uuid)",
+        "SELECT id::text AS id, status, kyc_status FROM merchant"
+        " WHERE id IN ($1::uuid, $2::uuid)",
         m1, m2);
     if (rows.size() < 2) {
         throw ApiError::conflict("merchant_not_found", "Wallet merchant not found");
@@ -83,6 +85,13 @@ drogon::Task<void> requireMerchantsActive(const drogon::orm::DbClientPtr& tx,
         if (fieldStr(row["status"]) != "active") {
             throw ApiError::conflict("merchant_not_active",
                                      "Both merchants must be active");
+        }
+        // FR-16.1: KYC rejected/suspended merchants cannot move value.
+        if (compliance::kycBlocksTransactions(fieldStr(row["kyc_status"]))) {
+            throw ApiError::forbidden(
+                "kyc_not_approved",
+                "Merchant KYC is " + fieldStr(row["kyc_status"]) +
+                    "; transfers are blocked");
         }
     }
 }

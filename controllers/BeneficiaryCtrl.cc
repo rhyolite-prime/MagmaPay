@@ -2,6 +2,7 @@
 #include "../core/auth/Identity.h"
 #include "../core/http/ApiEnvelope.h"
 #include "../core/http/ServiceError.h"
+#include "../core/auth/ApiKeyService.h"
 #include "../core/payments/BeneficiaryService.h"
 #include <drogon/drogon.h>
 #include <cctype>
@@ -21,6 +22,13 @@ Json::Value jsonBody(const drogon::HttpRequestPtr& req) {
 std::string strField(const Json::Value& body, const char* key) {
     if (body.isMember(key) && body[key].isString()) return body[key].asString();
     return {};
+}
+
+std::string totpCodeFrom(const drogon::HttpRequestPtr& req,
+                         const Json::Value& body) {
+    std::string code = strField(body, "totpCode");
+    if (code.empty()) code = req->getHeader("X-Totp-Code");
+    return code;
 }
 
 int limitParam(const drogon::HttpRequestPtr& req) {
@@ -76,6 +84,8 @@ drogon::Task<drogon::HttpResponsePtr> BeneficiaryCtrl::create(
         input.bankCode = strField(body, "bankCode");
         input.alias = strField(body, "alias");
         const auto ctx = auth::identityFromRequest(req);
+        // FR-16/§12.1: step-up TOTP on beneficiary add (when enrolled).
+        co_await auth::verifyStepUpTotp(ctx, totpCodeFrom(req, body));
         co_return api::successResponse(
             co_await beneficiaries::createBeneficiary(ctx, std::move(input)),
             drogon::k201Created);
@@ -136,6 +146,8 @@ drogon::Task<drogon::HttpResponsePtr> BeneficiaryCtrl::disable(
         if (auto err = requireWriteRole(req)) co_return *err;
         requireUuid(beneficiaryId);
         const auto ctx = auth::identityFromRequest(req);
+        // Step-up on beneficiary change (disable); code via header/body.
+        co_await auth::verifyStepUpTotp(ctx, totpCodeFrom(req, Json::Value()));
         co_return api::successResponse(
             co_await beneficiaries::disableBeneficiary(ctx, beneficiaryId));
     } catch (const ApiError& e) {

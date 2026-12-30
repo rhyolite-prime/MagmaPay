@@ -1,5 +1,7 @@
 #include "PayoutCtrl.h"
+#include "../core/auth/ApiKeyService.h"
 #include "../core/auth/Identity.h"
+#include "../core/compliance/PlatformConfig.h"
 #include "../core/http/ApiEnvelope.h"
 #include "../core/http/ServiceError.h"
 #include "../core/payments/PayoutService.h"
@@ -90,6 +92,20 @@ drogon::Task<drogon::HttpResponsePtr> PayoutCtrl::create(
         auto item = parsePayoutItem(body, "");
         item.idempotency_key = idempotencyKey(req, body);
         const auto ctx = auth::identityFromRequest(req);
+        // §12.1 step-up: JWT-initiated payouts above the platform threshold
+        // require a fresh authenticator code. API keys are exempt (machine
+        // credentials governed by scopes + rate limits).
+        if (!ctx.isApiKey() && ctx.totpEnrolled) {
+            auto db = drogon::app().getDbClient();
+            const int64_t threshold =
+                co_await compliance::configInt64(
+                    db, "payout_stepup_threshold_minor", 5000000);
+            if (threshold > 0 && item.amount_minor > threshold) {
+                std::string code = strField(body, "totpCode");
+                if (code.empty()) code = req->getHeader("X-Totp-Code");
+                co_await auth::verifyStepUpTotp(ctx, code);
+            }
+        }
         auto result = co_await payments::createPayout(ctx, std::move(item));
         auto data = result.payout;
         data["replayed"] = result.replayed;

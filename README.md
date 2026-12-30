@@ -10,19 +10,23 @@ webhooks, reports/statements and ERP exports — behind a merchant portal.
 - Build roadmap: [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)
 - Gateway adapters: [`gateways/README.md`](gateways/README.md)
 
-**Status: Phase 7 (API Keys, Webhooks-out & ERP Integrations) implemented** on
-top of Phases 0–6: Nuxt 4 portal (dashboard, transactions, payouts, internal
-transfers, statements, settlements, reconciliation, team & roles, API keys,
-webhooks, ERP integrations, system logs, settings) behind a same-origin BFF;
-scoped hashed API keys (SHA-256 at rest, publishable read-only keys, rate
-limits, step-up-TOTP lifecycle) authenticated in `AuthFilter` and scope-checked
-in `RbacFilter`; HMAC-signed merchant webhooks fanned out from the outbox with
-retry/backoff, dead-lettering and replay; ERP connectors (generic/Odoo/
-QuickBooks/Sage) with field mapping, pull/push sync and JSON/CSV/GL exports.
-Earlier: settlement-policy admin + idempotent batch engine with safeguarding
-verification, rail statement ingestion/auto-match with break workflow, FR-12
-reports and an append-only audit trail. Later phases are tracked in the
-implementation plan.
+**Status: Phase 8 (Compliance, Security Hardening & Observability) implemented**
+on top of Phases 0–7: tiered KYC lifecycle with document review and
+transaction gating; sanctions/PEP screening on onboarding, activation and
+payouts with deduped alerts; configurable transaction-monitoring rules;
+SAR/STR case management with FIU export; Bank-of-Ghana regulatory returns
+from versioned definitions with maker-checker approval and immutable
+checksummed snapshots; immutable audit with PII redaction, retention
+scrubbing and data-subject erasure; step-up TOTP on sensitive actions;
+operator-assisted authenticator reset (secret never revealed) and
+session-version revocation of outstanding JWTs; platform ops summary.
+Portal gains Verification & KYC and Compliance console pages. Earlier:
+scoped hashed API keys with step-up-TOTP lifecycle, HMAC-signed webhooks
+with retry/backoff and dead-lettering, ERP connectors with JSON/CSV/GL
+exports, settlement-policy admin + idempotent batch engine with
+safeguarding verification, rail statement auto-match with break workflow,
+FR-12 reports and an append-only audit trail. Later phases are tracked in
+the implementation plan.
 
 ## Stack
 
@@ -44,7 +48,8 @@ psql "postgres://magmapay:magmapay@127.0.0.1:5432/magmapay" \
                     -f migrations/004_phase3_inflow.sql \
                     -f migrations/005_phase4_payouts.sql \
                     -f migrations/006_phase6_settlement_recon_audit.sql \
-                    -f migrations/007_phase7_apikeys_webhooks_erp.sql
+                    -f migrations/007_phase7_apikeys_webhooks_erp.sql \
+                    -f migrations/008_phase8_compliance.sql
 docker compose --profile app up --build   # API :5555, portal :3000
 curl localhost:5555/healthz
 curl localhost:5555/readyz
@@ -70,7 +75,10 @@ Configuration notes:
   for the `app` service. `config.yaml` is intentionally unused.
 - In production, inject real DB/Redis credentials and `TOTP_KEY`
   (Phase 1, Spec §12.1.1) from your secret manager — the committed values are
-  local-development placeholders only. Never commit secrets.
+  local-development placeholders only. Never commit secrets. The TOTP
+  encryption key and JWT signing secret can alternatively be supplied via
+  the `MAGMAPAY_TOTP_KEY` / `MAGMAPAY_JWT_SECRET` environment variables
+  (Phase 8); the TOTP path fails closed when no key is configured.
 - TLS is terminated at the load balancer in the documented deployment;
   a direct HTTPS listener (`https: true` + `cert`/`key`) can be enabled in
   `config.json` where required.

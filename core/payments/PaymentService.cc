@@ -1,6 +1,7 @@
 #include "PaymentService.h"
 #include "../auth/Crypto.h"
 #include "../db/TransactionUtil.h"
+#include "../compliance/KycService.h"
 #include "../http/ServiceError.h"
 #include "../../gateways/registry/GatewayRegistry.h"
 #include "../../gateways/registry/GatewayRouter.h"
@@ -538,6 +539,10 @@ drogon::Task<CreatePaymentResult> createPayment(const auth::IdentityCtx& ctx,
     if (req.customer_ref.empty()) {
         throw ApiError::badRequest("invalid_request", "customerRef is required");
     }
+    // FR-16.1 KYC gate (before idempotency replay): rejected/suspended
+    // merchants cannot collect.
+    co_await compliance::requireKycGate(requireDb(), merchantId);
+
     const std::string requestHash = crypto::sha256Hex(
         merchantId + "|" + std::to_string(req.amount_minor) + "|" + req.currency +
         "|" + req.customer_ref + "|" + req.network + "|" + req.rail_preference +

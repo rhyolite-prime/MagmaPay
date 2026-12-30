@@ -43,6 +43,17 @@ drogon::Task<IdentityCtx> resolveSubject(const Claims& claims);
 // Deletes expired TOTP challenges and stale rate-limit windows (daily job).
 drogon::Task<void> cleanupExpiredTotp();
 
+// Operator-assisted lost-device recovery (Phase 8, §12.1.1): platform
+// super_admin/operator only (controller also step-up-verifies the
+// operator). In ONE transaction: deletes the subject's TOTP credential,
+// invalidates all pending challenges, clears enrollment and bumps the
+// session version (existing JWTs die). The next login re-enrolls. The
+// saved secret is never revealed. Audited as auth.totp.admin_reset.
+drogon::Task<Json::Value> adminResetTotp(const IdentityCtx& ctx,
+                                         const std::string& subjectType,
+                                         const std::string& subjectId,
+                                         const std::string& ipAddress);
+
 // Changes the authenticated subject's own password (Phase 5 settings UI).
 // Verifies the current password first; throws ApiError 401 on mismatch.
 drogon::Task<void> changePassword(const IdentityCtx& ctx,

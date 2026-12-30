@@ -51,6 +51,19 @@ struct AuditQuery {
     std::string cursorId;       // audit_log.id of last row
 };
 
+// Deep PII redaction applied to every audit payload before insert (§12.2,
+// FR-13.3): values under email/phone/msisdn/account/pan/password/secret/
+// token/totp-shaped keys are masked. Returns a redacted copy.
+Json::Value redactPii(const Json::Value& value);
+
+// Retention job (FR-16.7): scrubs PII-bearing payloads (before/after state,
+// actor email) from audit rows older than `retentionDays`, in batches,
+// through the GUC-gated trigger path (the trail itself stays immutable —
+// rows are never deleted or altered outside retention/erasure). Returns
+// the number of rows scrubbed.
+drogon::Task<int64_t> runAuditRetention(const drogon::orm::DbClientPtr& db,
+                                        int64_t retentionDays);
+
 // Tenant-scoped audit read (FR-9.7 system logs + platform oversight).
 // Returns {items:[...], nextCursor:{createdAt,id}|null}, newest first.
 drogon::Task<Json::Value> listAuditLog(const auth::IdentityCtx& ctx,

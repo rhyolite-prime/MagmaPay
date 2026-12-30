@@ -3,7 +3,7 @@ project(MagmaPay_test CXX)
 
 add_executable(${PROJECT_NAME} test_main.cc health_test.cc crypto_test.cc
                password_test.cc totp_test.cc gateway_contract_test.cc payment_test.cc
-               payout_test.cc statement_test.cc settlement_test.cc phase7_test.cc
+               payout_test.cc statement_test.cc settlement_test.cc phase7_test.cc phase8_test.cc
                ${CMAKE_CURRENT_SOURCE_DIR}/../controllers/HealthCtrl.cc
                ${CMAKE_CURRENT_SOURCE_DIR}/../core/auth/Crypto.cc
                ${CMAKE_CURRENT_SOURCE_DIR}/../core/auth/PasswordHasher.cc
@@ -27,7 +27,18 @@ add_executable(${PROJECT_NAME} test_main.cc health_test.cc crypto_test.cc
                ${CMAKE_CURRENT_SOURCE_DIR}/../core/ledger/LedgerService.cc
                ${CMAKE_CURRENT_SOURCE_DIR}/../core/auth/ApiKeyService.cc
                ${CMAKE_CURRENT_SOURCE_DIR}/../core/webhooks/WebhookService.cc
-               ${CMAKE_CURRENT_SOURCE_DIR}/../integrations/erp/ErpAdapter.cc)
+               ${CMAKE_CURRENT_SOURCE_DIR}/../integrations/erp/ErpAdapter.cc
+               ${CMAKE_CURRENT_SOURCE_DIR}/../core/compliance/ScreeningMatcher.cc
+               ${CMAKE_CURRENT_SOURCE_DIR}/../core/compliance/MonitoringRules.cc
+               ${CMAKE_CURRENT_SOURCE_DIR}/../core/compliance/ReturnsCalc.cc
+               ${CMAKE_CURRENT_SOURCE_DIR}/../core/compliance/KycPolicy.cc
+               ${CMAKE_CURRENT_SOURCE_DIR}/../core/compliance/KycService.cc
+               ${CMAKE_CURRENT_SOURCE_DIR}/../core/compliance/ScreeningService.cc
+               ${CMAKE_CURRENT_SOURCE_DIR}/../core/compliance/PlatformConfig.cc
+               ${CMAKE_CURRENT_SOURCE_DIR}/../core/compliance/MonitoringService.cc
+               ${CMAKE_CURRENT_SOURCE_DIR}/../core/compliance/SarService.cc
+               ${CMAKE_CURRENT_SOURCE_DIR}/../core/compliance/ReturnsService.cc
+               ${CMAKE_CURRENT_SOURCE_DIR}/../core/compliance/ComplianceService.cc)
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..
                                                   ${CMAKE_CURRENT_SOURCE_DIR}/../gateways)
 

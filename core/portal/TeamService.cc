@@ -260,8 +260,14 @@ drogon::Task<Json::Value> resetTeamUserTotp(const auth::IdentityCtx& ctx,
         "DELETE FROM user_totp_credential"
         " WHERE subject_type = 'merchant_user' AND subject_id = $1::uuid",
         userId);
+    // Phase 8: also invalidate pending challenges and revoke sessions.
+    co_await db->execSqlCoro(
+        "DELETE FROM user_totp_challenge"
+        " WHERE subject_type = 'merchant_user' AND subject_id = $1::uuid",
+        userId);
     auto rows = co_await db->execSqlCoro(
-        std::string("UPDATE merchant_user SET totp_enrolled_at = NULL"
+        std::string("UPDATE merchant_user SET totp_enrolled_at = NULL,"
+                    " session_version = session_version + 1"
                     " WHERE id = $1::uuid RETURNING ") +
             kUserCols,
         userId);

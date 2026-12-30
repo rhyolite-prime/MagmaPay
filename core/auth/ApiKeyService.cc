@@ -1,6 +1,7 @@
 #include "ApiKeyService.h"
 #include "../audit/AuditService.h"
 #include "../db/TransactionUtil.h"
+#include "../compliance/KycPolicy.h"
 #include "../http/ServiceError.h"
 #include "Crypto.h"
 #include "TotpService.h"
@@ -560,7 +561,8 @@ drogon::Task<IdentityCtx> authenticateApiKey(const std::string& token) {
         "SELECT k.id::text AS id, k.merchant_id::text AS merchant_id,"
         " k.kind, k.environment, k.scopes, k.rate_limit_per_minute,"
         " k.key_hash, k.revoked_at::text AS revoked_at,"
-        " k.expires_at::text AS expires_at, m.merchant_code, m.status AS merchant_status"
+        " k.expires_at::text AS expires_at, m.merchant_code,"
+        " m.status AS merchant_status, m.kyc_status"
         " FROM merchant_api_key k JOIN merchant m ON m.id = k.merchant_id"
         " WHERE k.key_lookup = $1",
         parsed.lookup);
@@ -585,6 +587,12 @@ drogon::Task<IdentityCtx> authenticateApiKey(const std::string& token) {
         throw ApiError::unauthorized(
             "merchant_not_active",
             "Merchant account is not active");
+    }
+    if (compliance::kycBlocksTransactions(fieldStr(rows[0]["kyc_status"]))) {
+        throw ApiError::forbidden(
+            "kyc_not_approved",
+            "Merchant KYC is " + fieldStr(rows[0]["kyc_status"]) +
+                "; API keys are unusable");
     }
     IdentityCtx ctx;
     ctx.realm = "merchant";

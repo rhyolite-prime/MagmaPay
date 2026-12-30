@@ -10,6 +10,8 @@
 #include "core/settlement/SettlementService.h"
 #include "core/settlement/ReconciliationService.h"
 #include "core/webhooks/WebhookService.h"
+#include "core/compliance/ComplianceService.h"
+#include "core/compliance/MonitoringService.h"
 #include <filesystem>
 #include <iostream>
 
@@ -105,6 +107,27 @@ int main() {
             }
         });
     });
+    // Compliance monitoring (Phase 8, FR-16.3): velocity/structuring
+    // evaluation over recent payouts every 5 minutes. Idempotent via the
+    // open-alert dedupe key.
+    drogon::app().getLoop()->runEvery(300.0, []() {
+        drogon::async_run([]() -> drogon::Task<void> {
+            try {
+                const auto summary =
+                    co_await magmapay::compliance::runMonitoringEvaluation();
+                if (summary.alertsCreated > 0) {
+                    LOG_INFO << "Monitoring tick: rules="
+                             << summary.rulesRun
+                             << " merchants=" << summary.merchantsEvaluated
+                             << " alerts created=" << summary.alertsCreated;
+                }
+            } catch (const std::exception& e) {
+                LOG_ERROR << "Compliance monitoring failed: " << e.what();
+            } catch (...) {
+                LOG_ERROR << "Compliance monitoring failed (unknown)";
+            }
+        });
+    });
     drogon::app().getLoop()->runEvery(300.0, []() {
         drogon::async_run([]() -> drogon::Task<void> {
             try {
@@ -139,6 +162,17 @@ int main() {
                 LOG_ERROR << "Payment expiry sweep failed: " << e.what();
             } catch (...) {
                 LOG_ERROR << "Payment expiry sweep failed with unknown error";
+            }
+            try {
+                // Retention (Phase 8, FR-16.7): scrub audited PII beyond
+                // the configured horizon (default 5 years). Batched and
+                // idempotent inside a GUC-gated transaction.
+                const magmapay::auth::IdentityCtx systemActor;
+                (void)co_await magmapay::compliance::runRetentionJob(systemActor, "");
+            } catch (const std::exception& e) {
+                LOG_ERROR << "Audit retention failed: " << e.what();
+            } catch (...) {
+                LOG_ERROR << "Audit retention failed (unknown)";
             }
             try {
                 // Pick up gateways enabled/disabled/edited in the DB.

@@ -55,6 +55,20 @@ const FRIENDLY: Record<string, string> = {
   api_key_revoked: 'That API key has been revoked.',
   api_key_expired: 'That API key has expired.',
   insufficient_scope: 'This API key does not have the required scope.',
+  session_revoked: 'This session was revoked (password change or security reset). Please sign in again.',
+  kyc_not_approved: 'KYC is not approved for this merchant — transactions are blocked.',
+  payout_screened: 'Recipient failed sanctions/PEP screening and the payout was blocked.',
+  screening_blocked: 'Merchant is blocked by sanctions screening.',
+  kyc_documents_missing: 'Required KYC documents are missing.',
+  kyc_already_approved: 'KYC is already approved for this merchant.',
+  maker_checker_same_user: 'The checker must be a different person from the preparer.',
+  invalid_decision: 'Please choose a valid decision.',
+  return_exists: 'A return already exists for this definition and period.',
+  alert_closed: 'This alert is already closed.',
+  fiu_reference_required: 'An FIU reference is required to file this report.',
+  acknowledgement_ref_required: 'An acknowledgement reference is required.',
+  subject_not_found: 'That user was not found.',
+  narrative_required: 'A narrative is required.',
 }
 
 export function friendlyApiMessage(err: unknown): string {

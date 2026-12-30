@@ -550,6 +550,29 @@ retry; an ERP connector pulls/syncs transactions via field mapping.
 
 **Goal:** Bank-of-Ghana-ready controls and production-grade security.
 
+**Status (2026-12-30): implemented** (migration
+`008_phase8_compliance.sql`; `core/compliance/` services +
+`ComplianceCtrl`/`ReturnsCtrl`; portal Verification & KYC and Compliance
+console pages). KYC lifecycle with tiered documents/limits and transaction
+gating (rejected/suspended blocked; unapproved capped at individual-tier
+limits); sanctions/PEP screening (token-similarity match ≥85%, PEP→flagged,
+sanctions→blocked) on merchant onboarding, activation, payout destinations
+and manual runs, raising deduped alerts; configurable monitoring rules
+evaluated on a 5-minute tick and on demand; SAR case management with FIU
+export; BoG returns from **versioned definitions** (example templates seeded —
+real templates/deadlines are licensing inputs loaded as configuration, never
+hardcoded) with preparer/checker approval, immutable checksummed snapshots
+and an acknowledgement log; immutable audit with PII redaction at write time,
+GUC-gated retention scrubbing and data-subject erasure; step-up TOTP on
+beneficiary add/change, payouts above the configurable threshold, settlement
+policy and role changes, and erasure; operator-assisted TOTP reset that never
+reveals the secret and is audited; session-version revocation (password
+change, TOTP reset and erasure invalidate outstanding JWTs via the `sv`
+claim); secrets externalised via `MAGMAPAY_TOTP_KEY` / `MAGMAPAY_JWT_SECRET`
+environment overrides (fail-closed when absent); platform ops summary with
+queue counts and SLO breach flags. Unit tests 58 cases / 384 assertions;
+full smoke (Phases 0–8) 172 checks green, ASan clean.
+
 **Tasks**
 - KYC lifecycle + tiers + document verification integration (FR-2.2–2.4, FR-16.1).
 - Sanctions/PEP screening hook on merchants & high-risk payouts (FR-16.2).

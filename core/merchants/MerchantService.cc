@@ -2,6 +2,7 @@
 #include "../auth/Crypto.h"
 #include "../auth/PasswordHasher.h"
 #include "../db/TransactionUtil.h"
+#include "../compliance/ScreeningService.h"
 #include "../http/ServiceError.h"
 #include <drogon/drogon.h>
 #include <cctype>
@@ -120,6 +121,24 @@ drogon::Task<CreateMerchantResult> createMerchant(CreateMerchantRequest req) {
             throw ApiError::unavailable("merchant_unavailable",
                                         "Merchant creation could not commit");
         }
+        // FR-16.2: screen the legal name at onboarding. Runs on the plain
+        // client after commit so its evidence (result + alert) persists
+        // independently; a screening failure never blocks onboarding
+        // (fail-open with a loud log — the KYC gate still applies).
+        try {
+            const auto outcome = co_await compliance::screenName(
+                db, merchantId, "merchant", req.legalName, req.legalName,
+                merchantId);
+            if (outcome.decision == "blocked") {
+                LOG_WARN << "merchant " << merchantId
+                         << " screened BLOCKED at onboarding ("
+                         << outcome.source << ": " << outcome.matchedName
+                         << ")";
+            }
+        } catch (const std::exception& e) {
+            LOG_ERROR << "onboarding screening failed for merchant "
+                      << merchantId << ": " << e.what();
+        }
         co_return result;
     } catch (const ApiError&) {
         throw;
@@ -218,6 +237,18 @@ drogon::Task<Json::Value> setMerchantStatus(const std::string& merchantId,
     }
     auto db = requireDb();
     try {
+        // FR-16.2: a blocked sanctions screening prevents activation and
+        // KYC approval until resolved/re-screened clear.
+        if (status == "active" || kycStatus == "approved") {
+            const std::string latest =
+                co_await compliance::latestMerchantScreeningDecision(
+                    db, merchantId);
+            if (latest == "blocked") {
+                throw ApiError::conflict(
+                    "screening_blocked",
+                    "Merchant is blocked by sanctions screening");
+            }
+        }
         auto rows = co_await db->execSqlCoro(
             "UPDATE merchant SET"
             " status = CASE WHEN $2 = '' THEN status ELSE $2 END,"

@@ -1,4 +1,5 @@
 #include "AuthCtrl.h"
+#include "../core/auth/ApiKeyService.h"
 #include "../core/auth/AuthService.h"
 #include "../core/auth/Identity.h"
 #include "../core/http/ApiEnvelope.h"
@@ -98,13 +99,65 @@ drogon::Task<drogon::HttpResponsePtr> AuthCtrl::verifyTotp(drogon::HttpRequestPt
 }
 
 drogon::Task<drogon::HttpResponsePtr> AuthCtrl::me(drogon::HttpRequestPtr req) {
-    co_return api::successResponse(
-        auth::identityToJson(auth::identityFromRequest(req)));
+    Json::Value d = auth::identityToJson(auth::identityFromRequest(req));
+    const auto ctx = auth::identityFromRequest(req);
+    if (ctx.isMerchant() && !ctx.merchantId.empty()) {
+        // KYC posture for portal gating banners (Phase 8).
+        try {
+            auto db = drogon::app().getDbClient();
+            if (db) {
+                auto rows = co_await db->execSqlCoro(
+                    "SELECT tier, kyc_status, risk_level, require_totp"
+                    " FROM merchant WHERE id = $1::uuid",
+                    ctx.merchantId);
+                if (!rows.empty()) {
+                    Json::Value m;
+                    m["tier"] = rows[0]["tier"].isNull()
+                                    ? Json::nullValue
+                                    : Json::Value(rows[0]["tier"].as<std::string>());
+                    m["kycStatus"] = rows[0]["kyc_status"].as<std::string>();
+                    m["riskLevel"] = rows[0]["risk_level"].as<std::string>();
+                    m["requireTotp"] = rows[0]["require_totp"].as<bool>();
+                    d["merchant"] = m;
+                }
+            }
+        } catch (const std::exception&) {
+            // Non-fatal: identity payload still returned.
+        }
+    }
+    co_return api::successResponse(d);
+}
+
+drogon::Task<drogon::HttpResponsePtr> AuthCtrl::adminResetTotp(
+    drogon::HttpRequestPtr req) {
+    try {
+        const auto ctx = auth::identityFromRequest(req);
+        if (ctx.subjectId.empty()) {
+            throw ApiError::unauthorized("unauthorized",
+                                         "Authentication required");
+        }
+        const auto body = jsonBody(req);
+        std::string code = reqString(body, "totpCode");
+        if (code.empty()) code = req->getHeader("X-Totp-Code");
+        co_await auth::verifyStepUpTotp(ctx, code);
+        const std::string ip = req->getPeerAddr().toIp();
+        co_return api::successResponse(co_await auth::adminResetTotp(
+            ctx, reqString(body, "subjectType"), reqString(body, "subjectId"),
+            ip));
+    } catch (const ApiError& e) {
+        co_return api::errorResponse(e);
+    } catch (const std::exception& e) {
+        LOG_ERROR << "AuthCtrl::adminResetTotp failed: " << e.what();
+        co_return api::errorResponse(ApiError::unavailable(
+            "auth_unavailable", "Authentication service unavailable"));
+    }
 }
 
 drogon::Task<drogon::HttpResponsePtr> AuthCtrl::logout(drogon::HttpRequestPtr /*req*/) {
-    // Stateless JWT: nothing to revoke server-side yet (session denylist is
-    // Phase 8 hardening). The BFF clears the mp_session cookie on logout.
+    // Stateless JWT: logout itself revokes nothing server-side; the BFF
+    // clears the mp_session cookie. Session *revocation* (Phase 8) is via
+    // the session_version claim: password change and TOTP reset bump it,
+    // invalidating previously issued tokens.
     Json::Value d;
     d["loggedOut"] = true;
     co_return api::successResponse(d);
