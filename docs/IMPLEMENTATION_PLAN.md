@@ -640,6 +640,57 @@ go-live checklist in `docs/OPERATIONS.md`.
 
 ---
 
+## 14a. Post-Phase-9 backlog — remaining work to full implementation
+
+**Status (2026-12-30):** Phases 0–9 are code-complete and verified (unit
+60/424, smoke 197/197, ASan clean, CI green). The items below are what
+separates the current build from full SPEC coverage and production
+go-live. They are tracked here rather than silently open.
+
+**A. Live rail enablement (FR-1.4 / FR-1.11)**
+- Vodafone, AirtelTigo, GIPSS and card PSP adapters are fail-closed
+  stubs (`gateway_not_configured`) by design until provider API
+  specs/credentials exist — implement against the normalized contract,
+  sandbox-prove, then enable (no core changes).
+- MTN/Paystack/Flutterwave/Hubtel adapters are real HTTP
+  implementations but sandbox validation with real test keys is still
+  pending (FR-1.11); gateway rows remain `enabled=false` until
+  credentials are supplied. Phase 9 exit criterion "≥3 live rails" is
+  met only in mock/demo terms until then.
+
+**B. Deferred SPEC functional items**
+- FR-14 notifications: webhook channel (Phase 7) and in-app monitoring
+  alerts (Phase 8) exist; email/SMS provider delivery with templates
+  and per-merchant subscriptions is not implemented.
+- FR-12.7 scheduled report generation/delivery; FR-12.8 PDF/Excel
+  export (CSV/JSON done — FR-12.8 partial).
+- Per-key monthly quota reporting; webhook payload schema versioning.
+- ERP OAuth/app-token flows beyond `apiKeyRef` secret plumbing.
+- Audit coverage of merchant create/status endpoints (team, password,
+  policy, batch and recon actions are audited today).
+
+**C. Platform wiring**
+- Read replicas: topology/runbook documented in
+  `docs/OPERATIONS.md` §1, but the app has a single primary pool — no
+  replica read-routing in code/config yet.
+
+**D. External & go-live inputs (SPEC §16 open questions; OPERATIONS §8)**
+- Bank of Ghana EPSP licence confirmation; prescribed return
+  templates, formats, cadences and validation rules (system supports
+  versioned definitions — templates are licensing inputs).
+- Safeguarding bank/account legal structure and liquidity evidence.
+- Production/sandbox specs and credentials for Vodafone Cash,
+  AirtelTigo Money, Paystack/Flutterwave Ghana and Hubtel.
+- Go-live checklist execution: production monitoring/alerts wiring,
+  scheduled backups + off-site copies, load re-run on production
+  hardware, incident-response rota, formal sign-off.
+
+**E. Out of scope for v1 by design (SPEC §2.2 — not gaps)**
+- Lending, FX trading, crypto, investment products; white-label
+  reseller console; consumer P2P app; multi-currency (later phase).
+
+---
+
 ## 15. Database Schema & Migrations
 
 Logical tables (extend `models/model.json`): `merchant`, `merchant_user`,
