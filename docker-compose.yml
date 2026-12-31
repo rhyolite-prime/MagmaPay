@@ -1,0 +1,92 @@
+# MagmaPay local development stack.
+# Default: `docker compose up -d postgres redis pgbouncer`
+# Full app: `docker compose --profile app up --build`
+name: magmapay
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-magmapay}
+      POSTGRES_USER: ${POSTGRES_USER:-magmapay}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-magmapay}
+    command: >
+      postgres
+      -c shared_preload_libraries=pg_stat_statements
+      -c pg_stat_statements.track=all
+      -c wal_level=replica
+      -c archive_mode=always
+      -c archive_command=test ! -f /backups/wal/%f && cp %f /backups/wal/%f
+      -c archive_timeout=300
+      -c max_wal_senders=5
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - backups:/backups
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-magmapay} -d $${POSTGRES_DB:-magmapay}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  pgbouncer:
+    image: pgbouncer/pgbouncer:latest
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-magmapay}:${POSTGRES_PASSWORD:-magmapay}@postgres:5432/${POSTGRES_DB:-magmapay}
+      POOL_MODE: transaction
+      AUTH_TYPE: trust
+    ports:
+      - "${PGBOUNCER_PORT:-6432}:6432"
+    volumes:
+      - ./deploy/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+      pgbouncer:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    volumes:
+      # Docker variant config (service-name hosts), mounted as config.json.
+      - ./config.docker.json:/app/config.json:ro
+    ports:
+      - "${APP_PORT:-5555}:5555"
+
+  web:
+    profiles: ["app"]
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    environment:
+      # Server-only upstream origin for the Nuxt BFF (never browser-exposed).
+      AUTH_API_BASE_URL: http://app:5555
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+
+volumes:
+  backups:
+  pgdata:
+  redisdata:

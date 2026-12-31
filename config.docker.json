@@ -1,0 +1,106 @@
+{
+    "listeners": [
+        {
+            "address": "0.0.0.0",
+            "port": 5555,
+            "https": false
+        }
+    ],
+    "db_clients": [
+        {
+            "name": "default",
+            "rdbms": "postgresql",
+            "host": "pgbouncer",
+            "port": 6432,
+            "dbname": "magmapay",
+            "user": "magmapay",
+            "passwd": "magmapay",
+            "is_fast": false,
+            "client_encoding": "utf8",
+            "number_of_connections": 10,
+            "timeout": -1.0,
+            "auto_batch": false
+        }
+    ],
+    "redis_clients": [
+        {
+            "name": "default",
+            "host": "redis",
+            "port": 6379,
+            "username": "",
+            "passwd": "",
+            "db": 0,
+            "is_fast": false,
+            "number_of_connections": 2,
+            "timeout": -1.0
+        }
+    ],
+    "app": {
+        "number_of_threads": 0,
+        "enable_session": false,
+        "session_timeout": 0,
+        "document_root": "./",
+        "home_page": "index.html",
+        "use_implicit_page": true,
+        "upload_path": "uploads",
+        "log": {
+            "use_spdlog": false,
+            "log_path": "",
+            "logfile_base_name": "",
+            "log_size_limit": 100000000,
+            "max_files": 0,
+            "log_level": "INFO",
+            "display_local_time": true
+        },
+        "run_as_daemon": false,
+        "handle_sig_term": true,
+        "load_dynamic_views": false,
+        "dynamic_views_path": [
+            "./views"
+        ],
+        "client_max_body_size": "1M",
+        "idle_connection_timeout": 60
+    },
+    "plugins": [
+        {
+            "name": "drogon::plugin::PromExporter",
+            "dependencies": [],
+            "config": {
+                "path": "/metrics"
+            }
+        },
+        {
+            "name": "drogon::plugin::AccessLogger",
+            "dependencies": [],
+            "config": {
+                "use_spdlog": false,
+                "log_path": "",
+                "log_format": "",
+                "log_file": "",
+                "log_size_limit": 0,
+                "use_local_time": true,
+                "log_index": 0
+            }
+        },
+        {
+            "name": "magmapay::GatewayHealthPlugin",
+            "dependencies": [],
+            "config": {
+                "interval_seconds": 60
+            }
+        }
+    ],
+    "custom_config": {
+        "service": {
+            "name": "MagmaPay",
+            "version": "0.5.0-phase4"
+        },
+        "TOTP_KEY": "208fc37f44821933fb6b47d5f9a068320211d3feff43b283a75a3156cc241b0c",
+        "JwtBearer": {
+            "JwtSecurityKey": "09329bcd44a8753a3a884f0c93d8eb83622e8dff1102837cf5dafbef2f7db996",
+            "JwtIssuer": "magmapay",
+            "JwtAudience": "magmapay-portal",
+            "JwtExpirationTime": 3600
+        }
+    }
+}
